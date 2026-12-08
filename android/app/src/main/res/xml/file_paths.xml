@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Android 9-：公共 Download/LinuxPhoneSync -->
+    <external-path
+        name="external_download"
+        path="Download/" />
+    <!-- Android 9- 没存储权限时的回退目录：Android/data/<包名>/files/Download/LinuxPhoneSync -->
+    <external-files-path
+        name="external_files"
+        path="Download/" />
+    <files-path
+        name="internal_files"
+        path="." />
+</paths>

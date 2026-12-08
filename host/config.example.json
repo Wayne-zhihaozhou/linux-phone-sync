@@ -3,5 +3,7 @@
   "port": 5342,
   "download_dir": "",
   "poll_interval": 0.5,
-  "log_file": ""
+  "control_socket": "",
+  "log_file": "",
+  "notify": true
 }
