@@ -1,0 +1,7 @@
+{
+  "host": "0.0.0.0",
+  "port": 5342,
+  "download_dir": "",
+  "poll_interval": 0.5,
+  "log_file": ""
+}

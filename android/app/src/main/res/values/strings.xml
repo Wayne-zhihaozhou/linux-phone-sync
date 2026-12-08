@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">Linux Phone Sync</string>
+    <string name="host_hint">主机地址 (例: 192.168.1.10 或 ip:port)</string>
+    <string name="connect">连接</string>
+    <string name="disconnect">断开</string>
+    <string name="status_offline">未连接</string>
+    <string name="status_online">已连接</string>
+    <string name="send_file">选择文件发送到电脑</string>
+    <string name="clipboard_latest">最近收到的剪贴板内容（空）</string>
+    <string name="copy">复制</string>
+    <string name="copied">已复制到本机剪贴板</string>
+    <string name="req_notification_perm">请允许通知权限以接收剪贴板</string>
+</resources>

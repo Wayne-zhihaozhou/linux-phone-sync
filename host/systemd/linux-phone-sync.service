@@ -1,0 +1,21 @@
+[Unit]
+Description=Linux Phone Sync (host daemon: clipboard push + file receive, LAN only)
+Documentation=file://../README.md
+After=network-online.target WOL.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# 以你本地用户身份运行，便于访问剪贴板和写入家目录文件
+User=zhihao
+Group=zhihao
+WorkingDirectory=/opt/linux-phone-sync/host
+ExecStart=/usr/bin/python3 /opt/linux-phone-sync/host/daemon.py \
+    --config /etc/linux-phone-sync/config.json
+Restart=on-failure
+RestartSec=3
+# 剪贴板读取需要显示环境， systemd 下通常要带上用户级 dbus
+Environment=DBUS_SESSION_BUS_ADDRESS=autostart
+
+[Install]
+WantedBy=multi-user.target
