@@ -18,6 +18,8 @@
         android:maxSdkVersion="28" />
     <!-- 打开收到的 APK 时交给系统安装器；Android 8+ 还需要用户在系统设置里允许本 App 安装未知应用 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- 后台用 1px 悬浮窗抢焦点读取剪贴板；Android 6+ 需在「在其它应用上层显示」中手动授权 -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <application
         android:allowBackup="true"

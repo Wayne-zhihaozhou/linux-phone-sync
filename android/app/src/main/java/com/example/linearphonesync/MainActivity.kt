@@ -343,6 +343,7 @@ class MainActivity : AppCompatActivity() {
         requestClipboardSync()
         checkAndPromptBatteryOptimization()
         checkInstallPermission()
+        checkOverlayPermission()
     }
 
     override fun onPause() {
@@ -395,6 +396,36 @@ class MainActivity : AppCompatActivity() {
         } catch (e: ActivityNotFoundException) {
             // 部分机型没有按应用定位的动作，退回到全部应用的电池优化列表。
             startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        }
+    }
+
+    /**
+     * 启动/回到前台时检查「悬浮窗」(SYSTEM_ALERT_WINDOW)权限：未授予时用阻塞弹窗引导用户去设置，
+     * 授予后才可用；已授予不显示任何 UI。每次回到前台都会复查。
+     */
+    private fun checkOverlayPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        if (Settings.canDrawOverlays(this)) return
+
+        AlertDialog.Builder(this)
+            .setTitle("需要允许悬浮窗权限")
+            .setMessage("为让后台剪贴板稳定同步，请在「在其它应用上层显示」设置中允许本 App。")
+            .setCancelable(false)
+            .setPositiveButton("去设置") { _, _ -> openOverlaySettings() }
+            .show()
+    }
+
+    private fun openOverlaySettings() {
+        try {
+            startActivity(
+                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
+                    data = Uri.parse("package:$packageName")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            )
+        } catch (e: ActivityNotFoundException) {
+            // 部分机型没有按应用定位的动作，退回到全部应用的悬浮窗列表。
+            startActivity(Intent("android.settings.MANAGE_ALL_APPLICATION_OVERLAYS"))
         }
     }
 
