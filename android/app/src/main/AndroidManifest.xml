@@ -40,19 +40,6 @@
             </intent-filter>
         </activity>
 
-        <!-- 后台读剪贴板的浮层 Activity：透明、不可交互，读到就 finish。镜像 KDE Connect -->
-        <activity
-            android:name=".ClipboardOverlayActivity"
-            android:exported="false"
-            android:excludeFromRecents="true"
-            android:taskAffinity=""
-            android:theme="@android:style/Theme.Translucent.NoTitleBar.Fullscreen">
-            <intent-filter>
-                <action android:name="com.example.linearphonesync.ACTION_CLIPBOARD_OVERLAY" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-        </activity>
-
         <service
             android:name=".SyncService"
             android:enabled="true"
