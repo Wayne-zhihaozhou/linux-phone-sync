@@ -5,6 +5,7 @@
     <string name="host_hint">主机地址（例：192.168.1.10 或 ip:port）</string>
     <string name="connect">连接</string>
     <string name="disconnect">断开</string>
+    <string name="connect_connected">已连接</string>
     <string name="status_offline">未连接</string>
     <string name="status_connecting">正在连接…</string>
     <string name="status_reconnecting">连接断开，正在自动重连…</string>
@@ -20,14 +21,12 @@
 
     <!-- 电脑 -> 手机 -->
     <string name="section_pc_to_phone">电脑 → 手机</string>
-    <string name="pc_to_phone_hint">电脑上右键文件 →「发送到手机」；文件会保存到手机的 Download/LinuxPhoneSync。收到后点通知即可直接打开文件。电脑复制文本也会自动写入手机剪贴板。</string>
+    <string name="pc_to_phone_hint">电脑右键文件 →「发送到手机」；收到的文件在通知里点开即可。复制的文本会自动写入手机剪贴板。</string>
 
     <!-- 后台剪贴板 -->
     <string name="section_background_clipboard">手机剪贴板 → 电脑（后台自动）</string>
-    <string name="background_clipboard_hint">Android 10 起，后台 App 既读不到剪贴板，也收不到系统复制回调。为此，App 会在后台定时短暂显示一个 1 像素窗口来获取焦点并读取剪贴板，读到变化就发给电脑。不会弹出可见界面；轮询时会短暂抢占焦点，打字或玩游戏时可以把间隔调大。</string>
+    <string name="background_clipboard_hint">App 在后台也会自动把手机剪贴板同步给电脑，无需保持前台。</string>
     <string name="battery_settings">打开电池优化设置</string>
-    <string name="bg_poll_label">后台剪贴板轮询间隔</string>
-    <string name="bg_poll_hint">只在 App 处于后台时轮询；间隔越短同步越快，但会周期性短暂抢占焦点。</string>
 
     <!-- 收到的文件 -->
     <string name="file_received_text">已保存到 %1$s，点按打开</string>
@@ -43,15 +42,7 @@
     <string name="open_last_file">打开最近收到的文件</string>
     <string name="no_app_for_file">没有可打开此文件的应用</string>
 
-    <!-- 剪贴板展示 -->
-    <string name="section_clipboard">电脑最近发送到手机的剪贴板</string>
-    <string name="clipboard_latest">（空）</string>
-    <string name="copy">复制</string>
-    <string name="copied">已复制到本机剪贴板</string>
-    <string name="clipboard_empty">暂无剪贴板内容</string>
-
     <!-- 权限 / 通知 -->
-    <string name="footer_hint">保持手机与电脑在同一局域网。若后台同步不稳定，请在系统设置里允许本 App 自启动 / 不限制电池。</string>
     <string name="start_service_failed">启动服务失败：%1$s</string>
     <string name="channel_background">后台同步</string>
     <string name="channel_events">文件与权限提醒</string>

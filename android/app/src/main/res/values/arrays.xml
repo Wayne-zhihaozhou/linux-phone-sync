@@ -1,10 +1,3 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string-array name="bg_poll_labels">
-        <item>1 秒</item>
-        <item>2 秒</item>
-        <item>3 秒</item>
-        <item>5 秒</item>
-        <item>10 秒</item>
-    </string-array>
 </resources>

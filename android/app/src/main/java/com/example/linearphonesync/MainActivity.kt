@@ -1,9 +1,9 @@
 package com.example.linearphonesync
 
+import android.app.AlertDialog
 import android.Manifest
 import android.content.BroadcastReceiver
-import android.content.ClipData
-import android.content.ClipboardManager
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -13,12 +13,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.view.View
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
-import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -28,8 +24,7 @@ import androidx.core.content.FileProvider
 import java.io.File
 
 /**
- * 主界面：填写主机地址、连接/断开、发送文件、管理后台剪贴板权限、
- * 查看并复制最近由电脑同步过来的剪贴板。
+ * 主界面：填写主机地址、连接/断开、发送文件、管理后台剪贴板权限。
  */
 class MainActivity : AppCompatActivity() {
 
@@ -37,9 +32,6 @@ class MainActivity : AppCompatActivity() {
         private const val REQ_FILE = 1001
         private const val REQ_NOTIFICATION = 1002
         private const val REQ_STORAGE = 1003
-
-        /** 与 strings.xml / arrays.xml 里的选项一一对应。 */
-        private val BG_POLL_VALUES = longArrayOf(1_000L, 2_000L, 3_000L, 5_000L, 10_000L)
 
         /** 打开系统文件选择器时短暂暂停后台轮询，避免每 2 秒抢一次焦点。 */
         private const val EXTERNAL_UI_POLL_SUPPRESS_MS = 60_000L
@@ -50,17 +42,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etHost: EditText
     private lateinit var btnConnect: Button
     private lateinit var btnDisconnect: Button
-    private lateinit var tvStatus: TextView
     private lateinit var btnSendFile: Button
-    private lateinit var tvClipboard: TextView
-    private lateinit var btnCopy: Button
-    private lateinit var btnBattery: Button
-    private lateinit var spBgPoll: Spinner
     private lateinit var tvLastFile: TextView
-    private lateinit var btnOpenLastFile: Button
-    private lateinit var btnInstallUnknown: Button
-
-    private var lastClipboard = ""
     private var syncReceiver: BroadcastReceiver? = null
     private var notificationAsked = false
 
@@ -72,62 +55,17 @@ class MainActivity : AppCompatActivity() {
         etHost = findViewById(R.id.etHost)
         btnConnect = findViewById(R.id.btnConnect)
         btnDisconnect = findViewById(R.id.btnDisconnect)
-        tvStatus = findViewById(R.id.tvStatus)
         btnSendFile = findViewById(R.id.btnSendFile)
-        tvClipboard = findViewById(R.id.tvClipboard)
-        btnCopy = findViewById(R.id.btnCopy)
-        btnBattery = findViewById(R.id.btnBattery)
-        spBgPoll = findViewById(R.id.spBgPoll)
         tvLastFile = findViewById(R.id.tvLastFile)
-        btnOpenLastFile = findViewById(R.id.btnOpenLastFile)
-        btnInstallUnknown = findViewById(R.id.btnInstallUnknown)
-
         etHost.setText(prefs.getString("host", ""))
-        updateClipboard(prefs.getString("last_clipboard", "") ?: "")
 
         btnConnect.setOnClickListener { startConnection() }
         btnDisconnect.setOnClickListener { stopConnection() }
         btnSendFile.setOnClickListener { pickFile() }
-        btnCopy.setOnClickListener { copyLastClipboard() }
-        btnOpenLastFile.setOnClickListener { openLastFile() }
-        btnInstallUnknown.setOnClickListener { openInstallUnknownSettings() }
-        btnBattery.setOnClickListener {
-            try {
-                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-            } catch (e: Exception) {
-                Toast.makeText(this, e.message ?: "无法打开设置", Toast.LENGTH_LONG).show()
-            }
-        }
+        tvLastFile.setOnClickListener { openLastFile() }
 
-        setupBgPollSpinner()
         ensureNotificationPermission()
         requestLegacyStorageIfNeeded()
-    }
-
-    /** 后台轮询间隔：只在 App 退到后台时生效，改动后 Service 下一次调度就会用新值。 */
-    private fun setupBgPollSpinner() {
-        val adapter = ArrayAdapter.createFromResource(
-            this, R.array.bg_poll_labels, android.R.layout.simple_spinner_item
-        )
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-        spBgPoll.adapter = adapter
-
-        val saved = prefs.getLong("bg_poll_ms", SyncService.DEFAULT_BG_POLL_MS)
-        val index = BG_POLL_VALUES.indexOfFirst { it == saved }
-            .let { if (it >= 0) it else BG_POLL_VALUES.indexOf(SyncService.DEFAULT_BG_POLL_MS) }
-        spBgPoll.setSelection(if (index >= 0) index else 1, false)
-
-        spBgPoll.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(
-                parent: AdapterView<*>?, view: View?, position: Int, id: Long
-            ) {
-                if (position in BG_POLL_VALUES.indices) {
-                    prefs.edit().putLong("bg_poll_ms", BG_POLL_VALUES[position]).apply()
-                }
-            }
-
-            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-        }
     }
 
     // ------------------------------------------------------------------ 连接
@@ -138,8 +76,6 @@ class MainActivity : AppCompatActivity() {
             return
         }
         prefs.edit().putString("host", host).putBoolean("want_connected", true).apply()
-        tvStatus.text = getString(R.string.status_connecting)
-        tvStatus.setTextColor(0xFF666666.toInt())
         val intent = Intent(this, SyncService::class.java)
             .setAction(SyncService.ACTION_CONNECT)
         try {
@@ -157,7 +93,7 @@ class MainActivity : AppCompatActivity() {
     private fun stopConnection() {
         prefs.edit().putBoolean("want_connected", false).apply()
         stopService(Intent(this, SyncService::class.java))
-        updateStatus(false, getString(R.string.status_offline))
+        updateConnectButtonText(false)
     }
 
     // ------------------------------------------------------------------ 选文件上传
@@ -236,38 +172,15 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ------------------------------------------------------------------ 剪贴板
-    private fun updateClipboard(text: String) {
-        lastClipboard = text
-        tvClipboard.text = if (text.isEmpty()) {
-            getString(R.string.clipboard_latest)
-        } else {
-            text
-        }
-    }
-
-    private fun copyLastClipboard() {
-        if (lastClipboard.isEmpty()) {
-            Toast.makeText(this, getString(R.string.clipboard_empty), Toast.LENGTH_SHORT).show()
-            return
-        }
-        val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText("lp-sync", lastClipboard))
-        Toast.makeText(this, getString(R.string.copied), Toast.LENGTH_SHORT).show()
-    }
-
     // ------------------------------------------------------------------ 最近收到的文件
     private fun updateLastFileUi() {
         val name = prefs.getString("last_file_name", "") ?: ""
         if (name.isEmpty()) {
             tvLastFile.text = getString(R.string.last_file_none)
-            btnOpenLastFile.isEnabled = false
         } else {
             val path = prefs.getString("last_file_path", "") ?: ""
             tvLastFile.text = if (path.isEmpty()) name else "$name\n$path"
-            btnOpenLastFile.isEnabled = true
         }
-        btnInstallUnknown.isEnabled = !canRequestPackageInstalls()
     }
 
     private fun openLastFile() {
@@ -313,6 +226,20 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * 启动/回到前台时检查「安装未知应用」权限：未授予时用阻塞弹窗引导用户去设置，
+     * 授予后才可用；已授予不显示任何 UI。每次回到前台都会复查。
+     */
+    private fun checkInstallPermission() {
+        if (canRequestPackageInstalls()) return
+        AlertDialog.Builder(this)
+            .setTitle("需要允许安装应用")
+            .setMessage("为能打开/安装收到的文件，请在「安装未知应用」中允许本 App。")
+            .setCancelable(false)
+            .setPositiveButton("去设置") { _, _ -> openInstallUnknownSettings() }
+            .show()
+    }
+
     private fun canRequestPackageInstalls(): Boolean {
         return Build.VERSION.SDK_INT < Build.VERSION_CODES.O || try {
             packageManager.canRequestPackageInstalls()
@@ -338,9 +265,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ------------------------------------------------------------------ 状态 / 广播
-    private fun updateStatus(connected: Boolean, text: String) {
-        tvStatus.text = text.ifEmpty { getString(R.string.status_offline) }
-        tvStatus.setTextColor(if (connected) 0xFF2E7D32.toInt() else 0xFF666666.toInt())
+    private fun updateConnectButtonText(connected: Boolean) {
+        btnConnect.text = if (connected) getString(R.string.connect_connected) else getString(R.string.connect)
     }
 
     private fun registerSyncReceiver() {
@@ -348,13 +274,9 @@ class MainActivity : AppCompatActivity() {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context, intent: Intent) {
                 when (intent.action) {
-                    SyncService.ACTION_CLIPBOARD_UPDATE -> {
-                        updateClipboard(intent.getStringExtra(SyncService.EXTRA_TEXT) ?: "")
-                    }
                     SyncService.ACTION_STATUS -> {
-                        updateStatus(
-                            intent.getBooleanExtra(SyncService.EXTRA_CONNECTED, false),
-                            intent.getStringExtra(SyncService.EXTRA_STATUS_TEXT) ?: ""
+                        updateConnectButtonText(
+                            intent.getBooleanExtra(SyncService.EXTRA_CONNECTED, false)
                         )
                     }
                 }
@@ -362,7 +284,6 @@ class MainActivity : AppCompatActivity() {
         }
         syncReceiver = receiver
         val filter = IntentFilter().apply {
-            addAction(SyncService.ACTION_CLIPBOARD_UPDATE)
             addAction(SyncService.ACTION_STATUS)
         }
         ContextCompat.registerReceiver(
@@ -414,17 +335,14 @@ class MainActivity : AppCompatActivity() {
         AppVisibility.uiVisible = true
         AppVisibility.clearPollingSuppression()
         registerSyncReceiver()
-        updateStatus(
-            prefs.getBoolean("connected", false),
-            prefs.getString("status_text", getString(R.string.status_offline))
-                ?: getString(R.string.status_offline)
-        )
-        updateClipboard(prefs.getString("last_clipboard", "") ?: "")
+        updateConnectButtonText(prefs.getBoolean("connected", false))
         updateLastFileUi()
         ensureNotificationPermission()
         // App 刚回到前台时直接读一次：用户可能刚在别的 App 里复制完，
         // 而那个复制回调在后台被系统拦截了。
         requestClipboardSync()
+        checkAndPromptBatteryOptimization()
+        checkInstallPermission()
     }
 
     override fun onPause() {
@@ -432,6 +350,52 @@ class MainActivity : AppCompatActivity() {
         AppVisibility.uiVisible = false
         super.onPause()
         unregisterSyncReceiver()
+    }
+
+    /**
+     * 启动/回到前台时检查电池优化白名单：未放行（仍受限制）时用阻塞弹窗引导用户去设置，
+     * 允许后再使用；已在后台不受限时不显示任何 UI。每次回到前台都会复查。
+     */
+    private fun checkAndPromptBatteryOptimization() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        if (isIgnoringBatteryOptimization()) return
+
+        AlertDialog.Builder(this)
+            .setTitle("需要允许后台运行")
+            .setMessage("为让后台剪贴板稳定同步，请在电池优化设置中允许本 App 不受限制。")
+            .setCancelable(false)
+            .setPositiveButton("去设置") { _, _ -> openBatteryOptimizationSettings() }
+            .show()
+    }
+
+    /**
+     * 调用 Settings.isIgnoringBatteryOptamination()：android.jar 的 stub 未暴露该静态方法，
+     * 用反射保证在各 Android 版本（23+）上都能判断是否已加入电池白名单。
+     */
+    private fun isIgnoringBatteryOptimization(): Boolean {
+        return try {
+            val m = Settings::class.java.getMethod(
+                "isIgnoringBatteryOptimization",
+                String::class.java
+            )
+            m.invoke(null, packageName) as Boolean
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    private fun openBatteryOptimizationSettings() {
+        try {
+            startActivity(
+                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                    putExtra(Intent.EXTRA_PACKAGE_NAME, packageName)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            )
+        } catch (e: ActivityNotFoundException) {
+            // 部分机型没有按应用定位的动作，退回到全部应用的电池优化列表。
+            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        }
     }
 
     private fun requestClipboardSync() {

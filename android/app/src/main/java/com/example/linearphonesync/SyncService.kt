@@ -78,9 +78,8 @@ class SyncService : Service() {
          * App 退到后台后，系统既不给剪贴板回调也不允许读。这里定时用 1px 悬浮窗
          * 抢一次焦点再读，是 Android 10+ 免 root 的唯一通用方案。
          */
-        const val DEFAULT_BG_POLL_MS = 2_000L
-        private const val BG_POLL_MIN_MS = 500L
-        private const val BG_POLL_MAX_MS = 60_000L
+        /** 后台剪贴板轮询间隔（毫秒）：固定 1 秒。 */
+        const val BG_POLL_FIXED_MS = 1_000L
         private const val OVERLAY_FOCUS_SETTLE_MS = 30L
         private const val OVERLAY_READ_RETRY_MS = 50L
         private const val OVERLAY_READ_TRIES = 10
@@ -463,10 +462,7 @@ class SyncService : Service() {
         mainHandler.removeCallbacks(bgPollRunnable)
     }
 
-    private fun pollIntervalMs(): Long {
-        val saved = prefs.getLong("bg_poll_ms", DEFAULT_BG_POLL_MS)
-        return saved.coerceIn(BG_POLL_MIN_MS, BG_POLL_MAX_MS)
-    }
+    private fun pollIntervalMs(): Long = BG_POLL_FIXED_MS
 
     private fun scheduleNextBackgroundPoll() {
         if (!running || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
