@@ -54,8 +54,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnSendFile: Button
     private lateinit var tvClipboard: TextView
     private lateinit var btnCopy: Button
-    private lateinit var btnOverlay: Button
-    private lateinit var tvOverlayStatus: TextView
     private lateinit var btnBattery: Button
     private lateinit var spBgPoll: Spinner
     private lateinit var tvLastFile: TextView
@@ -78,8 +76,6 @@ class MainActivity : AppCompatActivity() {
         btnSendFile = findViewById(R.id.btnSendFile)
         tvClipboard = findViewById(R.id.tvClipboard)
         btnCopy = findViewById(R.id.btnCopy)
-        btnOverlay = findViewById(R.id.btnOverlay)
-        tvOverlayStatus = findViewById(R.id.tvOverlayStatus)
         btnBattery = findViewById(R.id.btnBattery)
         spBgPoll = findViewById(R.id.spBgPoll)
         tvLastFile = findViewById(R.id.tvLastFile)
@@ -93,7 +89,6 @@ class MainActivity : AppCompatActivity() {
         btnDisconnect.setOnClickListener { stopConnection() }
         btnSendFile.setOnClickListener { pickFile() }
         btnCopy.setOnClickListener { copyLastClipboard() }
-        btnOverlay.setOnClickListener { openOverlaySettings() }
         btnOpenLastFile.setOnClickListener { openLastFile() }
         btnInstallUnknown.setOnClickListener { openInstallUnknownSettings() }
         btnBattery.setOnClickListener {
@@ -261,47 +256,6 @@ class MainActivity : AppCompatActivity() {
         Toast.makeText(this, getString(R.string.copied), Toast.LENGTH_SHORT).show()
     }
 
-    // ------------------------------------------------------------------ 后台剪贴板权限
-    private fun updateOverlayUi() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            tvOverlayStatus.text = getString(R.string.overlay_not_needed)
-            btnOverlay.visibility = View.GONE
-            return
-        }
-        val granted = Settings.canDrawOverlays(this)
-        tvOverlayStatus.text = getString(
-            if (granted) R.string.overlay_granted else R.string.overlay_not_granted
-        )
-        btnOverlay.visibility = View.VISIBLE
-        btnOverlay.text = getString(
-            if (granted) R.string.open_overlay_settings else R.string.grant_overlay
-        )
-    }
-
-    private fun openOverlaySettings() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
-        val intent = Intent(
-            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-            Uri.parse("package:$packageName")
-        )
-        try {
-            startActivity(intent)
-            Toast.makeText(
-                this, getString(R.string.overlay_permission_toast), Toast.LENGTH_LONG
-            ).show()
-        } catch (e: Exception) {
-            try {
-                startActivity(
-                    Intent(
-                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        Uri.parse("package:$packageName")
-                    )
-                )
-            } catch (_: Exception) {
-            }
-        }
-    }
-
     // ------------------------------------------------------------------ 最近收到的文件
     private fun updateLastFileUi() {
         val name = prefs.getString("last_file_name", "") ?: ""
@@ -466,7 +420,6 @@ class MainActivity : AppCompatActivity() {
                 ?: getString(R.string.status_offline)
         )
         updateClipboard(prefs.getString("last_clipboard", "") ?: "")
-        updateOverlayUi()
         updateLastFileUi()
         ensureNotificationPermission()
         // App 刚回到前台时直接读一次：用户可能刚在别的 App 里复制完，

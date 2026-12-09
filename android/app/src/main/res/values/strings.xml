@@ -24,13 +24,7 @@
 
     <!-- 后台剪贴板 -->
     <string name="section_background_clipboard">手机剪贴板 → 电脑（后台自动）</string>
-    <string name="background_clipboard_hint">Android 10 起，后台 App 既读不到剪贴板，也收不到系统复制回调。授予「显示在其他应用上层」后，App 会在后台定时短暂显示一个 1 像素窗口来读取剪贴板，读到变化就发给电脑。不会弹出可见界面；轮询时会短暂抢占焦点，打字或玩游戏时可以把间隔调大。</string>
-    <string name="overlay_not_granted">后台剪贴板权限：未授予</string>
-    <string name="overlay_granted">后台剪贴板权限：已授予</string>
-    <string name="overlay_not_needed">Android 9 及以下无需此权限</string>
-    <string name="grant_overlay">授予后台剪贴板权限</string>
-    <string name="open_overlay_settings">管理后台剪贴板权限</string>
-    <string name="overlay_permission_toast">请允许「显示在其他应用上层」，然后返回本页</string>
+    <string name="background_clipboard_hint">Android 10 起，后台 App 既读不到剪贴板，也收不到系统复制回调。为此，App 会在后台定时短暂显示一个 1 像素窗口来获取焦点并读取剪贴板，读到变化就发给电脑。不会弹出可见界面；轮询时会短暂抢占焦点，打字或玩游戏时可以把间隔调大。</string>
     <string name="battery_settings">打开电池优化设置</string>
     <string name="bg_poll_label">后台剪贴板轮询间隔</string>
     <string name="bg_poll_hint">只在 App 处于后台时轮询；间隔越短同步越快，但会周期性短暂抢占焦点。</string>
@@ -62,6 +56,4 @@
     <string name="channel_background">后台同步</string>
     <string name="channel_events">文件与权限提醒</string>
     <string name="file_received_title">已收到文件</string>
-    <string name="overlay_needed_title">手机剪贴板同步需要权限</string>
-    <string name="overlay_needed_text">点按授予「显示在其他应用上层」权限</string>
 </resources>

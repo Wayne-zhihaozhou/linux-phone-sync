@@ -91,7 +91,6 @@ class SyncService : Service() {
         private const val CHANNEL_EVENTS = "lp_sync_events"
         private const val NOTIF_FG_ID = 1001
         private const val NOTIF_EVENT_ID = 1003
-        private const val NOTIF_PERM_ID = 1004
         private const val NOTIF_FILE_ID_BASE = 2000
 
         // 启动/停止/发送文件/立即同步剪贴板指令（Activity -> Service）
@@ -153,7 +152,6 @@ class SyncService : Service() {
     @Volatile private var lastSentLocalHash: String? = null
     @Volatile private var pendingClipboard: String? = null
     @Volatile private var lastHostWriteAt = 0L
-    private var lastOverlayHintAt = 0L
     private var bgPollScheduled = false
     private var fileNotifSeq = NOTIF_FILE_ID_BASE
 
@@ -492,10 +490,6 @@ class SyncService : Service() {
             }
             if (overlayBusy) return
             if (!isScreenOnAndUnlocked()) return
-            if (!canDrawOverlays()) {
-                maybeNotifyOverlayPermission()
-                return
-            }
             // 主机刚写进来的内容不要马上当成用户复制再发回去。
             if (SystemClock.elapsedRealtime() - lastHostWriteAt < HOST_WRITE_GRACE_MS) {
                 return
@@ -609,11 +603,7 @@ class SyncService : Service() {
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            if (canDrawOverlays()) {
-                readClipboardViaOverlay()
-            } else {
-                maybeNotifyOverlayPermission()
-            }
+            readClipboardViaOverlay()
         }
     }
 
@@ -664,12 +654,6 @@ class SyncService : Service() {
         )
     }
 
-    private fun canDrawOverlays(): Boolean = try {
-        Settings.canDrawOverlays(this)
-    } catch (_: Exception) {
-        false
-    }
-
     /**
      * 悬浮窗只创建一次，之后一直以「不可获焦、不可触摸」的状态挂着。
      *
@@ -680,7 +664,6 @@ class SyncService : Service() {
     private fun ensureOverlayAdded(): Boolean {
         if (overlayView != null) return true
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
-        if (!canDrawOverlays()) return false
 
         val view = View(this).apply {
             isFocusable = true
@@ -772,10 +755,7 @@ class SyncService : Service() {
     private fun readClipboardViaOverlay() {
         if (overlayBusy) return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
-        if (!ensureOverlayAdded()) {
-            maybeNotifyOverlayPermission()
-            return
-        }
+        if (!ensureOverlayAdded()) return
 
         overlayBusy = true
         val generation = ++overlayGeneration
@@ -830,24 +810,6 @@ class SyncService : Service() {
                 Log.w(TAG, "悬浮窗未能获得焦点，本次后台剪贴板读取失败")
             }
         }, OVERLAY_TIMEOUT_MS)
-    }
-
-    private fun maybeNotifyOverlayPermission() {
-        if (!hasNotificationPermission()) return
-        val now = SystemClock.elapsedRealtime()
-        if (now - lastOverlayHintAt < 10 * 60 * 1000) return
-        lastOverlayHintAt = now
-        val nf = NotificationCompat.Builder(this, CHANNEL_EVENTS)
-            .setSmallIcon(android.R.drawable.ic_menu_save)
-            .setContentTitle(getString(R.string.overlay_needed_title))
-            .setContentText(getString(R.string.overlay_needed_text))
-            .setContentIntent(mainPendingIntent())
-            .setAutoCancel(true)
-            .build()
-        try {
-            safeNotify(NOTIF_PERM_ID, nf)
-        } catch (_: Exception) {
-        }
     }
 
     // ------------------------------------------------------------------ 手机 -> 主机 文件

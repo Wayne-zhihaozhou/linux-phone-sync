@@ -99,22 +99,6 @@
             android:text="@string/background_clipboard_hint"
             android:textSize="13sp" />
 
-        <TextView
-            android:id="@+id/tvOverlayStatus"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="@string/overlay_not_granted"
-            android:textSize="13sp"
-            android:textStyle="bold" />
-
-        <Button
-            android:id="@+id/btnOverlay"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="@string/grant_overlay" />
-
         <Button
             android:id="@+id/btnBattery"
             android:layout_width="match_parent"

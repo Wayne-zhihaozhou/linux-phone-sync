@@ -7,8 +7,6 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <!-- Android 13+ 运行时申请，用于前台服务通知、文件到达提醒 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- Android 10+ 后台读剪贴板需要短暂显示一个 1px 悬浮窗来获取焦点 -->
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- 开机后自动恢复连接（可选，可在系统设置里限制） -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Android 9 及以下保存到公共 Download 目录；10+ 使用 MediaStore 无需此权限 -->
