@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Linux Phone Sync</string>
+    <string name="app_name">互传</string>
 
     <!-- 连接 -->
     <string name="host_hint">主机地址（例：192.168.1.10 或 ip:port）</string>
