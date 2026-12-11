@@ -58,11 +58,18 @@
             android:id="@+id/tvLastFile"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
+            android:layout_marginTop="6dp"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:drawableStart="@android:drawable/ic_menu_save"
+            android:drawableTint="?attr/colorPrimary"
+            android:drawablePadding="8dp"
+            android:textSize="15sp"
+            android:textColor="?attr/colorPrimary"
+            android:textStyle="bold"
             android:clickable="true"
             android:focusable="true"
-            android:text="@string/last_file_none"
-            android:textSize="13sp" />
+            android:text="@string/last_file_none" />
 
     </LinearLayout>
 </ScrollView>

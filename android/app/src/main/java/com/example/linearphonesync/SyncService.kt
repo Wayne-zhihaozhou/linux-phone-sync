@@ -69,6 +69,8 @@ class SyncService : Service() {
         private const val DEFAULT_PORT = 5342
         private const val CONNECT_TIMEOUT_MS = 8000
         private const val RECONNECT_MS = 3000L
+        /** 连续无有效连接超过该毫秒数（默认 10 分钟）即自动退出应用。 */
+        private const val IDLE_TIMEOUT_MS = 600_000L
         private const val CHUNK = 64 * 1024
         private const val MAX_FRAME_BYTES = 16 * 1024 * 1024
         private const val MAX_CLIPBOARD_CHARS = 1_000_000
@@ -101,6 +103,7 @@ class SyncService : Service() {
         // Service -> Activity 的应用内广播
         const val ACTION_CLIPBOARD_UPDATE = "com.example.linearphonesync.ACTION_CLIPBOARD_UPDATE"
         const val ACTION_STATUS = "com.example.linearphonesync.ACTION_STATUS"
+        const val ACTION_EXIT = "com.example.linearphonesync.ACTION_EXIT"
         const val EXTRA_TEXT = "text"
         const val EXTRA_CONNECTED = "connected"
         const val EXTRA_STATUS_TEXT = "status_text"
@@ -135,6 +138,10 @@ class SyncService : Service() {
 
     @Volatile private var running = false
     @Volatile private var conn: Connection? = null
+    // 空闲超时：连续无有效连接超过 IDLE_TIMEOUT_MS 即自动退出应用。
+    @Volatile private var supervisorStartAtMs = 0L
+    @Volatile private var hadConnection = false
+    @Volatile private var lastActiveAtMs = 0L
     private val socketLock = Any()
     @Volatile private var supervisorThread: Thread? = null
     private val uploadLock = Any()
@@ -253,10 +260,17 @@ class SyncService : Service() {
             return
         }
         running = true
+        supervisorStartAtMs = SystemClock.elapsedRealtime()
         val t = Thread {
             while (running) {
+                // 连续空闲超过阈值：退出应用（停止服务 + 结束 Activity）。
+                if (shouldExitOnIdle()) {
+                    exitDueToIdle()
+                    break
+                }
                 try {
                     val c = ensureConnected()
+                    noteLive()
                     receiveLoop(c)
                 } catch (e: Exception) {
                     if (running) Log.w(TAG, "连接中断: ${e.message}")
@@ -351,6 +365,52 @@ class SyncService : Service() {
         }
     }
 
+    /** 标记连接仍活跃：刷新「最近活跃」时间戳，取消本次空闲计时。 */
+    private fun noteLive() {
+        hadConnection = true
+        lastActiveAtMs = SystemClock.elapsedRealtime()
+    }
+
+    /** 当前无有效连接且自上次活跃（或启动）起超过 IDLE_TIMEOUT_MS 时返回 true。 */
+    private fun shouldExitOnIdle(): Boolean {
+        val c = conn
+        if (c != null && c.socket.isConnected && !c.socket.isClosed) {
+            noteLive()
+            return false
+        }
+        return idleExceeded()
+    }
+
+    private fun idleExceeded(): Boolean {
+        val ref = if (hadConnection) lastActiveAtMs else supervisorStartAtMs
+        return SystemClock.elapsedRealtime() - ref >= IDLE_TIMEOUT_MS
+    }
+
+    /** 因连续未建立有效连接而主动退出：停止前台服务并结束应用。 */
+    private fun exitDueToIdle() {
+        Log.i(TAG, "连续 ${IDLE_TIMEOUT_MS / 60_000L} 分钟未建立有效连接，退出应用")
+        running = false
+        supervisorThread?.interrupt()
+        supervisorThread = null
+        stopBackgroundClipboardPolling()
+        removeOverlay()
+        synchronized(socketLock) {
+            val c = conn
+            conn = null
+            if (c != null) teardown(c)
+        }
+        abortIncoming()
+        // 主动退出：标记 want_connected=false，防止 START_STICKY 又把服务重新拉起。
+        prefs.edit().putBoolean("want_connected", false).apply()
+        try {
+            stopForeground(Service.STOP_FOREGROUND_REMOVE)
+        } catch (_: Exception) {}
+        try {
+            sendBroadcast(Intent(ACTION_EXIT).setPackage(packageName))
+        } catch (_: Exception) {}
+        stopSelf()
+    }
+
     private fun startWriter(c: Connection) {
         val t = Thread {
             try {
@@ -396,6 +456,7 @@ class SyncService : Service() {
         val ins = BufferedInputStream(c.socket.getInputStream())
         try {
             while (running && !c.socket.isClosed) {
+                noteLive()
                 val frame = readFrame(ins) ?: break
                 when (frame.first) {
                     OP_CONTROL -> handleControl(frame.second)

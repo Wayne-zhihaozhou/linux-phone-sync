@@ -176,10 +176,26 @@ class MainActivity : AppCompatActivity() {
     private fun updateLastFileUi() {
         val name = prefs.getString("last_file_name", "") ?: ""
         if (name.isEmpty()) {
-            tvLastFile.text = getString(R.string.last_file_none)
+            tvLastFile.setText(R.string.last_file_none)
+            tvLastFile.setTextColor(getColor(android.R.color.black))
+            tvLastFile.setTypeface(null, android.graphics.Typeface.NORMAL)
+            tvLastFile.setCompoundDrawablesWithIntrinsicBounds(0, 0, 0, 0)
         } else {
-            val path = prefs.getString("last_file_path", "") ?: ""
-            tvLastFile.text = if (path.isEmpty()) name else "$name\n$path"
+            // 只显示文件名，不显示路径；单行省略号截断长文件名。
+            tvLastFile.text = name
+            tvLastFile.setTextColor(themePrimaryColor())
+            tvLastFile.setTypeface(null, android.graphics.Typeface.BOLD)
+            tvLastFile.setCompoundDrawablesWithIntrinsicBounds(android.R.drawable.ic_menu_save, 0, 0, 0)
+        }
+    }
+
+    /** 读取 AppCompat 主题主色，取不到时回落到一个安全的蓝色。 */
+    private fun themePrimaryColor(): Int {
+        val ta = this.obtainStyledAttributes(intArrayOf(androidx.appcompat.R.attr.colorPrimary))
+        try {
+            return ta.getColorStateList(0)?.defaultColor ?: android.graphics.Color.parseColor("#1A73E5")
+        } finally {
+            ta.recycle()
         }
     }
 
@@ -278,6 +294,11 @@ class MainActivity : AppCompatActivity() {
                         updateConnectButtonText(
                             intent.getBooleanExtra(SyncService.EXTRA_CONNECTED, false)
                         )
+                    }
+                    SyncService.ACTION_EXIT -> {
+                        // SyncService 因连续未连接主动退出应用。
+                        Toast.makeText(this@MainActivity, getString(R.string.status_connect_failed_exit), Toast.LENGTH_SHORT).show()
+                        finishAndRemoveTask()
                     }
                 }
             }
