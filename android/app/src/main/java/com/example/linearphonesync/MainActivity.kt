@@ -73,8 +73,10 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var etHost: EditText
     private lateinit var btnConnect: Button
-    private lateinit var btnDisconnect: Button
     private lateinit var btnSendFile: Button
+    /** 当前连接状态：驱动单一切换按钮显示「连接 / 断开」。 */
+    private var connected = false
+    private lateinit var btnDeleteOldFiles: Button
     private lateinit var lvRecentFiles: ListView
     private lateinit var tvEmpty: TextView
     private lateinit var recentAdapter: RecentFilesAdapter
@@ -88,6 +90,8 @@ class MainActivity : AppCompatActivity() {
     private var appSeq = 0
     private var syncReceiver: BroadcastReceiver? = null
     private var notificationAsked = false
+    /** 判断「是否今天」用的日期格式（yyyyMMdd，本地时区）；懒加载复用同一实例。 */
+    private var dayFmt: SimpleDateFormat? = null
 
     /**
      * 「最近收到的文件」历史跟随 SharedPreferences 变更刷新：Service 在后台写入
@@ -190,16 +194,18 @@ class MainActivity : AppCompatActivity() {
 
         etHost = findViewById(R.id.etHost)
         btnConnect = findViewById(R.id.btnConnect)
-        btnDisconnect = findViewById(R.id.btnDisconnect)
         btnSendFile = findViewById(R.id.btnSendFile)
-        // 「断开」按钮始终为默认（未连接）态：主题蓝色。
-        setButtonConnectedState(btnDisconnect, false)
         initRecentFilesList()
         etHost.setText(prefs.getString("host", ""))
 
-        btnConnect.setOnClickListener { startConnection() }
-        btnDisconnect.setOnClickListener { stopConnection() }
+        // 单一切换按钮：未连接时显示并点击「连接」，已连接时「断开」。
+        connected = prefs.getBoolean("connected", false)
+        btnConnect.setOnClickListener {
+            if (connected) stopConnection() else startConnection()
+        }
         btnSendFile.setOnClickListener { pickFile() }
+        btnDeleteOldFiles = findViewById(R.id.btnDeleteOldFiles)
+        btnDeleteOldFiles.setOnClickListener { confirmAndDeleteOldFiles() }
 
         // 从安装器返回时 Activity 可能被重建，这里也要处理安装结果。
         handleApkInstallResult(intent)
@@ -225,6 +231,9 @@ class MainActivity : AppCompatActivity() {
             .setAction(SyncService.ACTION_CONNECT)
         try {
             ContextCompat.startForegroundService(this, intent)
+            // 立即切换按钮到「断开」态，避免依赖广播到达的延迟。
+            connected = true
+            updateConnectButtonText(true)
             Toast.makeText(this, "正在连接…", Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {
             Toast.makeText(
@@ -407,6 +416,93 @@ class MainActivity : AppCompatActivity() {
             return
         }
         if (isApk) installApk(uri) else openWithViewer(uri, e.mime.ifEmpty { "*/*" })
+    }
+
+    // ------------------------------------------------------------------ 删除旧文件
+    /** 「今天」之外（不同日历日）的文件视为待删除；用本地时区按天比较。ts<=0 视为非今天。 */
+    private fun isSameDay(ts: Long): Boolean {
+        if (ts <= 0L) return false
+        val fmt = dayFmt ?: SimpleDateFormat("yyyyMMdd").also { dayFmt = it }
+        val now = try { fmt.format(java.util.Date()) } catch (_: Exception) { "" }
+        val then = try { fmt.format(java.util.Date(ts)) } catch (_: Exception) { "" }
+        return now.isNotEmpty() && now == then
+    }
+
+    /** 删除一条「最近收到的文件」对应的物理文件：Android 10+ 用 MediaStore URI，否则按 filepath。 */
+    private fun deleteEntryFile(e: RecentEntry): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val u = e.uri?.let { runCatching { Uri.parse(it) }.getOrNull() }
+            if (u != null) {
+                try {
+                    MediaStoreSaver.delete(this, u)
+                    return true
+                } catch (_: Exception) {
+                }
+            }
+        }
+        val p = e.filepath?.trim()
+        if (!p.isNullOrEmpty()) {
+            try {
+                val f = File(p)
+                if (f.exists()) f.delete()
+                return true
+            } catch (_: Exception) {
+            }
+        }
+        return false
+    }
+
+    /** 把「最近收到的文件」历史按当前顺序写回 prefs（最新在前），用于删除后落盘。 */
+    private fun writeRecentHistory(entries: List<RecentEntry>) {
+        try {
+            val out = JSONArray()
+            for (e in entries) {
+                out.put(
+                    JSONObject()
+                        .put("name", e.name)
+                        .put("mime", e.mime)
+                        .put("uri", e.uri ?: "")
+                        .put("filepath", e.filepath ?: "")
+                        .put("ts", e.ts)
+                )
+            }
+            prefs.edit().putString(KEY_RECENT_HISTORY, out.toString()).commit()
+        } catch (e: Exception) {
+            Log.w(TAG, "写回最近文件历史失败: ${e.message}")
+        }
+    }
+
+    /** 弹确认框，删除「今天」之外的旧文件：先删物理文件、再剔除记录（保留今天收到的）。后台删盘不卡 UI。 */
+    private fun confirmAndDeleteOldFiles() {
+        val history = readRecentHistory()
+        val deletable = history.filterNot { isSameDay(it.ts) }
+        if (deletable.isEmpty()) {
+            Toast.makeText(this, getString(R.string.delete_old_files_none), Toast.LENGTH_SHORT).show()
+            return
+        }
+        val keep = history.filterNot { deletable.contains(it) }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.delete_old_files_title)
+            .setMessage(getString(R.string.delete_old_files_message, deletable.size))
+            .setCancelable(true)
+            .setPositiveButton(R.string.confirm_delete) { _, _ ->
+                val toDelete = deletable.toList()
+                Thread {
+                    var deletedCount = 0
+                    for (e in toDelete) if (deleteEntryFile(e)) deletedCount++
+                    writeRecentHistory(keep)
+                    runOnUiThread {
+                        refreshRecentHistory()
+                        Toast.makeText(
+                            this@MainActivity,
+                            getString(R.string.delete_old_files_done, deletedCount),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }.start()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     /** 解析「最近收到的文件」的 URI：优先用保存的 URI，再用 filepath 经 FileProvider，最后按文件名回查。 */
@@ -671,27 +767,12 @@ class MainActivity : AppCompatActivity() {
 
     // ------------------------------------------------------------------ 状态 / 广播
     /**
-     * 切换按钮「已连接」自定义状态，驱动共享背景 bg_button_state_list.xml 切换颜色：
-     * 已连接 → 绿色；清除后回到默认项 → 主题蓝色。两个按钮共用同一 drawable，因此尺寸、圆角一致，仅背景色不同。
+     * 更新连接 / 断开切换按钮的文字与状态：未连接显示「连接」，已连接显示「断开」。
+     * 样式统一为主题默认 Button 外观（见 activity_main.xml），不再用颜色区分状态。
      */
-    private fun setButtonConnectedState(button: Button, connected: Boolean) {
-        try {
-            if (connected) {
-                View::class.java.getMethod(
-                    "setStateArray", IntArray::class.java
-                ).invoke(button, intArrayOf(R.attr.state_connected))
-            } else {
-                View::class.java.getMethod("clearStateArray").invoke(button)
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "设置按钮连接状态失败: ${e.message}")
-        }
-    }
-
     private fun updateConnectButtonText(connected: Boolean) {
-        btnConnect.text = if (connected) getString(R.string.connect_connected) else getString(R.string.connect)
-        // 连接状态可视化：已连变绿，未连回到主题蓝色（与「断开」按钮同色）。白字在这两种背景上都清晰。
-        setButtonConnectedState(btnConnect, connected)
+        this.connected = connected
+        btnConnect.text = if (connected) getString(R.string.disconnect) else getString(R.string.connect)
     }
 
     private fun registerSyncReceiver() {

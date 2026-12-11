@@ -1,7 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 按钮「已连接」自定义状态：供 bg_button_state_list.xml 的状态列表匹配。 -->
-    <declare-styleable name="ButtonStates">
-        <attr name="state_connected" format="boolean"/>
-    </declare-styleable>
+    <!-- 「连接 / 断开」切换按钮已统一为主题默认 Button 样式（见 activity_main.xml）。
+         原先用于按连接状态切换背景色的自定义属性 state_connected 不再使用，已移除。 -->
 </resources>

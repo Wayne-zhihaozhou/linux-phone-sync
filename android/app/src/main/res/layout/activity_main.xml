@@ -18,41 +18,30 @@
             android:importantForAutofill="no"
             android:inputType="textUri" />
 
-        <LinearLayout
+        <!-- 连接 / 断开：单一切换按钮（未连接显示「连接」，已连接显示「断开」）。
+             样式与下方按钮统一，均使用主题默认 Button 外观。 -->
+        <Button
+            android:id="@+id/btnConnect"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:orientation="horizontal">
+            android:text="@string/connect" />
 
-            <Button
-                android:id="@+id/btnConnect"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="4dp"
-                android:layout_weight="1"
-                android:minHeight="48dp"
-                android:text="@string/connect"
-                android:textColor="#FFFFFF"
-                android:background="@drawable/bg_button_state_list" />
-
-            <Button
-                android:id="@+id/btnDisconnect"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="4dp"
-                android:layout_weight="1"
-                android:minHeight="48dp"
-                android:text="@string/disconnect"
-                android:textColor="#FFFFFF"
-                android:background="@drawable/bg_button_state_list" />
-        </LinearLayout>
-
+        <!-- 选择文件发送到电脑 -->
         <Button
             android:id="@+id/btnSendFile"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:text="@string/send_file" />
+
+        <!-- 删除旧文件：放在「选择文件发送到电脑」正下方，紧挨着 -->
+        <Button
+            android:id="@+id/btnDeleteOldFiles"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="@string/delete_old_files_btn" />
 
         <TextView
             android:layout_width="wrap_content"
