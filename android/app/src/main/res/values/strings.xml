@@ -45,7 +45,6 @@
     <!-- 最近收到文件列表：空状态与懒加载提示 -->
     <string name="recent_files_empty">暂无收到的文件</string>
     <string name="recent_load_all_hint">已全部显示</string>
-    <string name="version_label">%1$s v%2$s</string>
     <string name="install_done">安装完成</string>
     <string name="install_failed">安装未完成：%1$s</string>
 

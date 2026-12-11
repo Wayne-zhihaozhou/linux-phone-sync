@@ -75,7 +75,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnConnect: Button
     private lateinit var btnDisconnect: Button
     private lateinit var btnSendFile: Button
-    private lateinit var tvVersion: TextView
     private lateinit var lvRecentFiles: ListView
     private lateinit var tvEmpty: TextView
     private lateinit var recentAdapter: RecentFilesAdapter
@@ -223,9 +222,7 @@ class MainActivity : AppCompatActivity() {
         btnConnect = findViewById(R.id.btnConnect)
         btnDisconnect = findViewById(R.id.btnDisconnect)
         btnSendFile = findViewById(R.id.btnSendFile)
-        tvVersion = findViewById(R.id.tvVersion)
         initRecentFilesList()
-        tvVersion.text = getString(R.string.version_label, getString(R.string.app_name), versionName())
         etHost.setText(prefs.getString("host", ""))
 
         btnConnect.setOnClickListener { startConnection() }
@@ -498,16 +495,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** 当前安装包的版本名，用于在界面底部显示，确认装的是哪个 APK。 */
-    private fun versionName(): String {
-        return try {
-            @Suppress("DEPRECATION")
-            packageManager.getPackageInfo(packageName, 0).versionName ?: ""
-        } catch (_: Exception) {
-            ""
-        }
-    }
-
     private fun openLastFile() {
         val name = prefs.getString("last_file_name", "") ?: ""
         if (name.isEmpty()) {
@@ -724,8 +711,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ------------------------------------------------------------------ 状态 / 广播
+    /** 「已连接」时按钮背景用的绿色（深绿，保证白字清晰）。 */
+    private val connectGreen = android.graphics.Color.parseColor("#2E7D32")
+
     private fun updateConnectButtonText(connected: Boolean) {
         btnConnect.text = if (connected) getString(R.string.connect_connected) else getString(R.string.connect)
+        // 连接状态可视化：已连变绿，未连回到主题主色；白字在这两种背景上都清晰。
+        applyConnectButtonAppearance(connected)
+    }
+
+    /** 按连接状态设置「连接」按钮的背景/文字颜色：已连绿色、未连主题主色。 */
+    private fun applyConnectButtonAppearance(connected: Boolean) {
+        val bg = if (connected) connectGreen else themePrimaryColor()
+        btnConnect.setBackgroundColor(bg)
+        btnConnect.setTextColor(android.graphics.Color.WHITE)
     }
 
     private fun registerSyncReceiver() {
