@@ -222,6 +222,8 @@ class MainActivity : AppCompatActivity() {
         btnConnect = findViewById(R.id.btnConnect)
         btnDisconnect = findViewById(R.id.btnDisconnect)
         btnSendFile = findViewById(R.id.btnSendFile)
+        // 「断开」按钮始终为默认（未连接）态：主题蓝色。
+        setButtonConnectedState(btnDisconnect, false)
         initRecentFilesList()
         etHost.setText(prefs.getString("host", ""))
 
@@ -485,16 +487,6 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
-    /** 读取 AppCompat 主题主色，取不到时回落到一个安全的蓝色。 */
-    private fun themePrimaryColor(): Int {
-        val ta = this.obtainStyledAttributes(intArrayOf(androidx.appcompat.R.attr.colorPrimary))
-        try {
-            return ta.getColorStateList(0)?.defaultColor ?: android.graphics.Color.parseColor("#1A73E5")
-        } finally {
-            ta.recycle()
-        }
-    }
-
     private fun openLastFile() {
         val name = prefs.getString("last_file_name", "") ?: ""
         if (name.isEmpty()) {
@@ -711,20 +703,28 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ------------------------------------------------------------------ 状态 / 广播
-    /** 「已连接」时按钮背景用的绿色（深绿，保证白字清晰）。 */
-    private val connectGreen = android.graphics.Color.parseColor("#2E7D32")
+    /**
+     * 切换按钮「已连接」自定义状态，驱动共享背景 bg_button_state_list.xml 切换颜色：
+     * 已连接 → 绿色；清除后回到默认项 → 主题蓝色。两个按钮共用同一 drawable，因此尺寸、圆角一致，仅背景色不同。
+     */
+    private fun setButtonConnectedState(button: Button, connected: Boolean) {
+        try {
+            if (connected) {
+                View::class.java.getMethod(
+                    "setStateArray", IntArray::class.java
+                ).invoke(button, intArrayOf(R.attr.state_connected))
+            } else {
+                View::class.java.getMethod("clearStateArray").invoke(button)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "设置按钮连接状态失败: ${e.message}")
+        }
+    }
 
     private fun updateConnectButtonText(connected: Boolean) {
         btnConnect.text = if (connected) getString(R.string.connect_connected) else getString(R.string.connect)
-        // 连接状态可视化：已连变绿，未连回到主题主色；白字在这两种背景上都清晰。
-        applyConnectButtonAppearance(connected)
-    }
-
-    /** 按连接状态设置「连接」按钮的背景/文字颜色：已连绿色、未连主题主色。 */
-    private fun applyConnectButtonAppearance(connected: Boolean) {
-        val bg = if (connected) connectGreen else themePrimaryColor()
-        btnConnect.setBackgroundColor(bg)
-        btnConnect.setTextColor(android.graphics.Color.WHITE)
+        // 连接状态可视化：已连变绿，未连回到主题蓝色（与「断开」按钮同色）。白字在这两种背景上都清晰。
+        setButtonConnectedState(btnConnect, connected)
     }
 
     private fun registerSyncReceiver() {

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 按钮「已连接」自定义状态：供 bg_button_state_list.xml 的状态列表匹配。 -->
+    <declare-styleable name="ButtonStates">
+        <attr name="state_connected" format="boolean"/>
+    </declare-styleable>
+</resources>

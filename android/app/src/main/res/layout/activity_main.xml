@@ -28,16 +28,23 @@
                 android:id="@+id/btnConnect"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
+                android:layout_marginEnd="4dp"
                 android:layout_weight="1"
-                android:text="@string/connect" />
+                android:minHeight="48dp"
+                android:text="@string/connect"
+                android:textColor="#FFFFFF"
+                android:background="@drawable/bg_button_state_list" />
 
             <Button
                 android:id="@+id/btnDisconnect"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
+                android:layout_marginStart="4dp"
                 android:layout_weight="1"
-                android:text="@string/disconnect" />
+                android:minHeight="48dp"
+                android:text="@string/disconnect"
+                android:textColor="#FFFFFF"
+                android:background="@drawable/bg_button_state_list" />
         </LinearLayout>
 
         <Button
@@ -56,7 +63,8 @@
 
         <FrameLayout
             android:layout_width="match_parent"
-            android:layout_height="280dp"
+            android:layout_height="0dp"
+            android:layout_weight="1"
             android:layout_marginTop="6dp">
 
             <!-- 最近收到的文件列表：内部滚动 + 下滑懒加载（每次追加 10 条） -->
