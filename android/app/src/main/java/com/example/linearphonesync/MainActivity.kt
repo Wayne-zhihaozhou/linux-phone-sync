@@ -110,60 +110,41 @@ class MainActivity : AppCompatActivity() {
         val ts: Long
     )
 
-    /** 列表数据行：文件条目或「已全部显示」提示。 */
-    sealed class Row {
-        data class File(val entry: RecentEntry) : Row()
-        data class Hint(val text: String) : Row()
-    }
-
-    /** 懒加载适配器：内部维护已渲染的行，外部按需追加下一页。 */
+    /** 懒加载适配器：内部维护已渲染的文件行，外部按需追加下一页（列表保持较短以适配外层 ScrollView）。 */
     private inner class RecentFilesAdapter : BaseAdapter() {
         // 列表行引用了 ?attr/colorPrimary、?attr/selectableItemBackground 等 AppCompat 主题
         // 属性；applicationContext 是无应用主题的 platform 基线主题，解析不到会抛
         // UnsupportedOperationException 导致首个文件行布局时整进程闪退。用已套 AppCompat
         // 主题的主界面上下文 inflate 即可正确解析。
         private val ctx = this@MainActivity
-        private val rows = mutableListOf<Row>()
+        private val rows = mutableListOf<RecentEntry>()
         private var timeFmt: SimpleDateFormat? = null
-        /** 是否已追加过「已全部显示」提示：保证整份列表只出现一次，不被滚动监听重复追加。 */
-        private var hintShown = false
 
         fun clear() {
             rows.clear()
-            hintShown = false
             notifyDataSetChanged()
         }
 
         /** 追加一条文件行：只改内存数据，不调用 notify（见 flush）。 */
         fun addFile(entry: RecentEntry) {
-            rows.add(Row.File(entry))
-        }
-
-        /** 追加一条提示行：只改内存数据，调用方需随后调用 flush 才刷新视图。 */
-        fun addHint(text: String) {
-            rows.add(Row.Hint(text))
-            hintShown = true
+            rows.add(entry)
         }
 
         /**
          * 批量改动完成后统一通知一次。
          *
-         * 之前每次 `addFile`/`addHint` 都立即 `notifyDataSetChanged()`：列表重排会同步触发
-         * 滚动监听的 `onScroll`，而此时 `shownCount` 还在本页循环里未更新（仍是旧值），于是
-         * 监听器判定「还有更多」再次调用追加方法，导致文件行与「已全部显示」提示被递归重复渲染。
-         * 改为攒够一整页再只通知一次，重排前 shownCount 已是本页结束值，滚动监听不会被中途触发。
+         * 之前每次 `addFile` 都立即 `notifyDataSetChanged()`：列表重排会同步触发滚动监听的
+         * `onScroll`，而此时 `shownCount` 还在本页循环里未更新（仍是旧值），于是监听器判定「还有
+         * 更多」再次调用追加方法，导致同一页被递归重复渲染。改为攒够一整页再只通知一次，重排前
+         * shownCount 已是本页结束值，滚动监听不会被中途触发，从而避免重复行。
          */
         fun flush() {
             notifyDataSetChanged()
         }
 
-        /** 是否已渲染过「已全部显示」提示（供外部决定是否还需追加一次）。 */
-        fun hasHint(): Boolean = hintShown
+        override fun getViewTypeCount(): Int = 1
 
-        override fun getViewTypeCount(): Int = 2
-
-        override fun getItemViewType(position: Int): Int =
-            if (rows[position] is Row.File) 0 else 1
+        override fun getItemViewType(position: Int): Int = 0
 
         override fun getCount(): Int = rows.size
 
@@ -172,34 +153,23 @@ class MainActivity : AppCompatActivity() {
         override fun getItemId(position: Int): Long = position.toLong()
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-            return if (getItemViewType(position) == 0) {
-                val view = LayoutInflater.from(ctx)
-                    .inflate(R.layout.item_recent_file, parent, false)
-                val entry = (rows[position] as Row.File).entry
-                view.findViewById<TextView>(R.id.tvName).text = entry.name
-                val meta = timeFormatted(entry.ts)
-                val tvMeta = view.findViewById<TextView>(R.id.tvMeta)
-                if (meta.isNotEmpty()) {
-                    tvMeta.visibility = View.VISIBLE
-                    tvMeta.text = meta
-                } else {
-                    tvMeta.visibility = View.GONE
-                }
-                // 点击行打开文件：ListView 嵌套在外层 ScrollView 中时，ListView.setOnItemClickListener
-                // 的点击经常无法触发（触摸被外层 ScrollView / 行本身拦截），因此直接给行视图本身
-                // 设监听器来可靠地响应点击。
-                view.setOnClickListener { openRecent(entry) }
-                view
+            val view = LayoutInflater.from(ctx)
+                .inflate(R.layout.item_recent_file, parent, false)
+            val entry = rows[position]
+            view.findViewById<TextView>(R.id.tvName).text = entry.name
+            val meta = timeFormatted(entry.ts)
+            val tvMeta = view.findViewById<TextView>(R.id.tvMeta)
+            if (meta.isNotEmpty()) {
+                tvMeta.visibility = View.VISIBLE
+                tvMeta.text = meta
             } else {
-                val tv = TextView(ctx)
-                val text = (rows[position] as Row.Hint).text
-                tv.text = text
-                tv.setPadding(24, 12, 24, 12)
-                tv.gravity = android.view.Gravity.CENTER
-                tv.setTextColor(android.graphics.Color.parseColor("#888888"))
-                tv.textSize = 12f
-                tv
+                tvMeta.visibility = View.GONE
             }
+            // 点击行打开文件：ListView 嵌套在外层 ScrollView 中时，ListView.setOnItemClickListener
+            // 的点击经常无法触发（触摸被外层 ScrollView / 行本身拦截），因此直接给行视图本身
+            // 设监听器来可靠地响应点击。
+            view.setOnClickListener { openRecent(entry) }
+            return view
         }
 
         private fun timeFormatted(ts: Long): String {
@@ -368,11 +338,11 @@ class MainActivity : AppCompatActivity() {
         appendNextPage("LOAD")
     }
 
-    /** 在已渲染内容后追加下一页，直到全部展示或触发「已全部显示」提示。 */
+    /** 在已渲染内容后追加下一页，直到全部文件展示完毕。 */
     private fun appendNextPage(label: String = "load") {
         // 重入防护：flush() 的 notifyDataSetChanged 会同步触发 onScroll；此时若再次进入，
-        // before/shownCount 已被本页逻辑改对，但 rows 还没加入本应追加的条目，导致同一页被重复渲染、
-        // shownCount 永远追不上 allFiles.size（「已全部显示」提示因此永不出现）。在 flush 期间拦截即可。
+        // before/shownCount 已被本页逻辑改对，但 rows 还没加入本应追加的条目，导致同一页被重复渲染。
+        // 在 flush 期间拦截即可避免行重复。
         if (flushing) return
         val seq = ++appSeq
         Log.i(TAG, "RECENT appendNextPage #$seq ENTRY label=$label getCountBefore=${recentAdapter.getCount()} shownCount=$shownCount")
@@ -382,9 +352,6 @@ class MainActivity : AppCompatActivity() {
         // 结束时的值，滚动监听不会被中途的 notifyDataSetChanged 重新触发。
         for (i in before until after) recentAdapter.addFile(allFiles[i])
         shownCount = after
-        if (shownCount == allFiles.size && allFiles.isNotEmpty() && !recentAdapter.hasHint()) {
-            recentAdapter.addHint(getString(R.string.recent_load_all_hint))
-        }
         flushing = true
         recentAdapter.flush()
         flushing = false
