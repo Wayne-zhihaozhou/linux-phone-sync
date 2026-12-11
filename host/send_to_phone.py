@@ -34,11 +34,9 @@ def control_socket_path() -> str:
     env = os.environ.get("LP_SYNC_CONTROL_SOCKET")
     if env:
         return os.path.abspath(os.path.expanduser(env))
-    runtime = os.environ.get("XDG_RUNTIME_DIR")
-    if runtime:
-        return os.path.join(runtime, "linux-phone-sync", "control.sock")
-    cache = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
-    return os.path.join(cache, "linux-phone-sync", "control.sock")
+    # 优先持久化的 XDG_DATA_HOME（~/.local/share）：/run 会被 systemd-tmpfiles 周期性清理而可能丢失。
+    data = os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share")
+    return os.path.join(data, "linux-phone-sync", "control.sock")
 
 
 def log_path() -> str:

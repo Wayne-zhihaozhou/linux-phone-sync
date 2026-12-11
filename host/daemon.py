@@ -13,7 +13,7 @@ Linux Phone Sync - 主机端守护进程
        - 手机 -> 主机：手机上传，保存到用户自己的下载目录（默认 XDG，如 ~/下载）；
        - 主机 -> 手机：本机文件管理器右键「发送到手机」-> 本机 Unix socket
          -> 守护进程把文件推送给所有已连接手机。无需终端、无需界面。
-  4. 本机 Unix socket 控制口（默认 $XDG_RUNTIME_DIR/linux-phone-sync/control.sock），
+  4. 本机 Unix socket 控制口（默认 $XDG_DATA_HOME/linux-phone-sync/control.sock），
      只允许当前用户访问，供 send_to_phone.py / 文件管理器右键菜单调用。
 
 协议（与 Android 端一致）：
@@ -1382,11 +1382,10 @@ def default_control_socket() -> str:
     env = os.environ.get("LP_SYNC_CONTROL_SOCKET")
     if env:
         return os.path.abspath(os.path.expanduser(env))
-    runtime = os.environ.get("XDG_RUNTIME_DIR")
-    if runtime:
-        return os.path.join(runtime, "linux-phone-sync", "control.sock")
-    cache = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
-    return os.path.join(cache, "linux-phone-sync", "control.sock")
+    # 与 send_to_phone.py 保持一致：优先持久化的 XDG_DATA_HOME（~/.local/share）。
+    # /run 会被 systemd-tmpfiles 周期性清理而可能丢失 socket，导致客户端找不到控制口。
+    data = os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share")
+    return os.path.join(data, "linux-phone-sync", "control.sock")
 
 
 # ----------------------------- 日志 ---------------------------------------

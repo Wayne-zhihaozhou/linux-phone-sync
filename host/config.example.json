@@ -3,7 +3,7 @@
   "port": 5342,
   "download_dir": "",
   "poll_interval": 0.5,
-  "control_socket": "",
+  "control_socket": "/home/zhihao/.local/share/linux-phone-sync/control.sock",
   "log_file": "",
   "notify": true
 }
