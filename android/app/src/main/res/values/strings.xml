@@ -5,7 +5,6 @@
     <string name="host_hint">主机地址（例：192.168.1.10 或 ip:port）</string>
     <string name="connect">连接</string>
     <string name="disconnect">断开</string>
-    <string name="connect_connected">已连接</string>
     <string name="status_offline">未连接</string>
     <string name="status_connecting">正在连接…</string>
     <string name="status_reconnecting">连接断开，正在自动重连…</string>
@@ -14,20 +13,10 @@
     <string name="status_connect_failed_exit">10 分钟内未连接成功，正在退出应用</string>
 
     <!-- 手机 -> 电脑 -->
-    <string name="section_phone_to_pc">手机 → 电脑</string>
     <string name="send_file">选择文件发送到电脑</string>
     <string name="sending_files">正在发送 %1$d 个文件…</string>
     <string name="send_failed_title">发送失败</string>
     <string name="no_file_selected">没有选中文件</string>
-
-    <!-- 电脑 -> 手机 -->
-    <string name="section_pc_to_phone">电脑 → 手机</string>
-    <string name="pc_to_phone_hint">电脑右键文件 →「发送到手机」；收到的文件在通知里点开即可。复制的文本会自动写入手机剪贴板。</string>
-
-    <!-- 后台剪贴板 -->
-    <string name="section_background_clipboard">手机剪贴板 → 电脑（后台自动）</string>
-    <string name="background_clipboard_hint">App 在后台也会自动把手机剪贴板同步给电脑，无需保持前台。</string>
-    <string name="battery_settings">打开电池优化设置</string>
 
     <!-- 收到的文件 -->
     <string name="file_received_text">已保存到 %1$s，点按打开</string>
@@ -35,18 +24,43 @@
     <string name="open_file">打开</string>
     <string name="install_file">安装</string>
     <string name="allow_install">允许安装</string>
-    <string name="install_unknown_button">允许安装 APK（未知应用）</string>
-    <string name="install_unknown_hint">收到的 APK 无法打开时，需要在这里允许本 App「安装未知应用」。</string>
     <string name="install_unknown_denied">请先允许本 App 安装未知应用，然后再点一次「安装」。</string>
     <string name="section_last_file">最近收到的文件</string>
-    <string name="last_file_none">暂无</string>
-    <string name="open_last_file">打开最近收到的文件</string>
-    <string name="no_app_for_file">没有可打开此文件的应用</string>
-    <!-- 最近收到文件列表：空状态提示 -->
     <string name="recent_files_empty">暂无收到的文件</string>
+    <string name="recent_empty_hint">电脑发送文件后会显示在这里</string>
+    <string name="recent_files_count">%1$d 个</string>
+    <string name="recent_manage">管理</string>
+    <string name="recent_more">⋮</string>
+    <string name="recent_actions">更多操作</string>
+    <string name="recent_actions_desc">「%1$s」的操作</string>
+    <string name="recent_time_unknown">时间未知</string>
+    <string name="recent_file_not_found">这条文件记录已不存在</string>
+
+    <!-- 最近收到文件：单条操作 -->
+    <string name="recent_action_remove_record">移除记录（保留文件）</string>
+    <string name="recent_action_delete_file">删除文件和记录</string>
+    <string name="recent_remove_record">移除记录</string>
+    <string name="recent_removed">已从列表移除</string>
+    <string name="recent_remove_record_title">移除记录</string>
+    <string name="recent_remove_record_message">只会从列表中移除「%1$s」，不会删除手机上的文件。</string>
+    <string name="recent_delete_file_title">删除文件</string>
+    <string name="recent_delete_file_message">将永久删除「%1$s」及其列表记录，无法恢复。</string>
+    <string name="recent_deleted_one">已删除「%1$s」</string>
+    <string name="recent_delete_file_failed">删除「%1$s」失败，文件可能仍存在</string>
+    <string name="recent_missing_title">文件已不存在</string>
+    <string name="recent_missing_message">「%1$s」可能已被移动或删除。要从列表中移除这条记录吗？</string>
+    <string name="no_app_for_file">没有可打开此文件的应用</string>
+
+    <!-- 最近收到文件：管理 -->
+    <string name="recent_manage_title">管理最近收到的文件</string>
+    <string name="recent_clear_list">清空列表（保留文件）</string>
+    <string name="recent_clear_title">清空最近文件列表</string>
+    <string name="recent_clear_message">只移除列表记录，不会删除手机上的文件。</string>
+    <string name="recent_clear_confirm">清空</string>
+    <string name="recent_cleared">列表已清空</string>
 
     <!-- 最近收到文件：一键删除「今天」之外的旧文件（保留今天收到的） -->
-    <string name="delete_old_files_btn">删除旧文件（保留今天）</string>
+    <string name="delete_old_files_btn">删除今天之前的旧文件</string>
     <string name="delete_old_files_title">删除旧文件</string>
     <string name="delete_old_files_message">将删除「今天」之外收到的 %1$d 个文件及其记录，今天的文件会保留。继续？</string>
     <string name="confirm_delete">删除</string>

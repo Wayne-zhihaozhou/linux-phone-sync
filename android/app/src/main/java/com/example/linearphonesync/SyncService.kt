@@ -34,12 +34,10 @@ import android.webkit.MimeTypeMap
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import androidx.core.content.FileProvider
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
-import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -63,12 +61,6 @@ class SyncService : Service() {
 
     companion object {
         const val TAG = "SyncService"
-
-        /** 「最近收到的文件」历史列表 key（与 MainActivity 保持一致：JSON 数组，最新在前）。 */
-        private const val KEY_RECENT_HISTORY = "recent_files_history"
-
-        /** 「最近收到的文件」历史缓存上限，避免 prefs 无限增长。 */
-        private const val MAX_RECENT_FILES = 100
 
         private const val OP_CONTROL = 1      // 与 host/daemon.py 完全一致
         private const val OP_FILEDATA = 2
@@ -109,7 +101,6 @@ class SyncService : Service() {
         // Service -> Activity 的应用内广播
         const val ACTION_CLIPBOARD_UPDATE = "com.example.linearphonesync.ACTION_CLIPBOARD_UPDATE"
         const val ACTION_STATUS = "com.example.linearphonesync.ACTION_STATUS"
-        const val ACTION_FILE_RECEIVED = "com.example.linearphonesync.ACTION_FILE_RECEIVED"
         const val ACTION_EXIT = "com.example.linearphonesync.ACTION_EXIT"
         const val EXTRA_TEXT = "text"
         const val EXTRA_CONNECTED = "connected"
@@ -133,6 +124,7 @@ class SyncService : Service() {
         val id: String,
         val name: String,
         val size: Long,
+        val mime: String,
         val opened: OpenedFile
     ) {
         var received: Long = 0
@@ -180,6 +172,7 @@ class SyncService : Service() {
     override fun onCreate() {
         super.onCreate()
         prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
+        RecentFilesStore.init(this)
         notificationManager = NotificationManagerCompat.from(this)
         ensureChannels()
         clipboardManager = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
@@ -988,7 +981,7 @@ class SyncService : Service() {
         }
         synchronized(incomingLock) {
             abortIncomingLocked()
-            incoming = IncomingFile(id, name, size, opened)
+            incoming = IncomingFile(id, name, size, mime, opened)
         }
         sendControl(
             JSONObject()
@@ -1029,45 +1022,6 @@ class SyncService : Service() {
         }
     }
 
-    /** 将收到的文件追加到「最近收到的文件」历史（最新在前，超过 MAX_RECENT_FILES 丢弃最旧）。 */
-    private fun appendRecentFileHistory(
-        name: String,
-        mime: String,
-        uriStr: String?,
-        filepath: String?
-    ) {
-        try {
-            val existing = prefs.getString(KEY_RECENT_HISTORY, null)
-            // 解析旧历史（最新在前）；无或损坏时从头开始。
-            val items = mutableListOf<JSONObject>()
-            if (existing != null && existing.isNotEmpty()) {
-                val arr = JSONArray(existing)
-                var i = 0
-                while (i < arr.length()) {
-                    arr.get(i)?.let { items.add(it as JSONObject) }
-                    i++
-                }
-            }
-            // 新一条插到最前，超过上限丢弃最旧。
-            items.add(
-                0,
-                JSONObject()
-                    .put("name", name)
-                    .put("mime", mime)
-                    .put("uri", uriStr ?: "")
-                    .put("filepath", filepath ?: "")
-                    .put("ts", System.currentTimeMillis())
-            )
-            while (items.size > MAX_RECENT_FILES) items.removeAt(items.size - 1)
-            // 写回（android.org.json 无 insert，用 put 重建数组）。
-            val out = JSONArray()
-            for (o in items) out.put(o)
-            prefs.edit().putString(KEY_RECENT_HISTORY, out.toString()).commit()
-        } catch (e: Exception) {
-            Log.w(TAG, "追加最近文件历史失败: ${e.message}")
-        }
-    }
-
     private fun finishIncoming() {
         val inc = synchronized(incomingLock) {
             val cur = incoming
@@ -1081,28 +1035,25 @@ class SyncService : Service() {
                 throw IOException("文件不完整：收到 ${inc.received} 字节，预期 ${inc.size} 字节")
             }
             StorageHelper.finish(this, inc.opened)
-            // 用 commit() 同步落盘：部分厂商 ROM 会在后台立刻杀进程，apply() 的异步
-            // 磁盘写入可能来不及完成，导致下次打开 App 时「最近收到的文件」是空的。
-            // 这里运行在接收线程（非主线程），同步写一个很小的 XML 不会卡 UI。
-            prefs.edit()
-                .putString("last_file_name", inc.name)
-                .putString("last_file_path", inc.opened.displayPath)
-                .putString("last_file_mime", mimeType(inc.name))
-                .putString("last_file_uri", inc.opened.uri?.toString())
-                .putString("last_file_filepath", inc.opened.file?.absolutePath)
-                .commit()
-            // 追加到「最近收到的文件」历史（最新在前，超过上限丢弃最旧）；
-            // MainActivity 前台时靠 prefs 监听器会自动刷新列表。
-            appendRecentFileHistory(
-                inc.name,
-                mimeType(inc.name),
-                inc.opened.uri?.toString(),
-                inc.opened.file?.absolutePath
+
+            // 同步写入唯一数据源：文件已经完整落盘，记录与文件在同一处收尾。
+            // Store 内部会原子替换 JSON 文件，Activity 通过监听器立即刷新，
+            // 不再需要额外的 prefs 监听或应用内广播。
+            val entry = RecentFilesStore.createEntry(
+                name = inc.name,
+                mime = inc.mime,
+                size = if (inc.size >= 0) inc.size else inc.received,
+                uri = inc.opened.uri?.toString(),
+                filepath = inc.opened.file?.absolutePath,
+                displayPath = inc.opened.displayPath
             )
-            notifyFileReceived(inc.name, inc.opened)
-            // 通知 App（MainActivity）刷新「最近收到的文件」：Service 在后台写 prefs，
-            // 若 App 正前台显示，必须靠这条广播才能实时更新 tvLastFile，否则不会变。
-            notifyActivityFileReceived(inc.name, inc.opened)
+            // 历史写入失败不应影响已经保存好的文件；记录缺失最多是列表少一条。
+            try {
+                RecentFilesStore.add(entry)
+            } catch (e: Exception) {
+                Log.w(TAG, "写入最近文件记录失败: ${e.message}")
+            }
+
             sendControl(
                 JSONObject()
                     .put("type", "download_result")
@@ -1111,6 +1062,13 @@ class SyncService : Service() {
                     .put("path", inc.opened.displayPath)
             )
             Log.i(TAG, "已接收文件: ${inc.opened.displayPath} (${inc.received} 字节)")
+
+            // 通知失败不应把已经保存好的文件当成保存失败删除。
+            try {
+                notifyFileReceived(entry)
+            } catch (e: Exception) {
+                Log.w(TAG, "发送文件到达通知失败: ${e.message}")
+            }
         } catch (e: Exception) {
             Log.w(TAG, "保存接收文件失败: ${e.message}")
             try {
@@ -1272,25 +1230,26 @@ class SyncService : Service() {
     }
 
     /**
-     * 收到文件的通知：点整个通知或点「打开」都直接用系统查看器打开文件，
-     * 不再只是回到 App 首页。
+     * 收到文件的通知：点通知或「打开/安装」都回到 MainActivity，由它按记录统一处理
+     * 打开或 APK 会话安装。这样通知与首页列表走同一套解析逻辑，APK 也不会再被
+     * 厂商 ROM 用 ACTION_VIEW 拒绝。
      */
-    private fun notifyFileReceived(name: String, opened: OpenedFile) {
+    private fun notifyFileReceived(entry: RecentFilesStore.Entry) {
         if (!hasNotificationPermission()) return
-        val isApk = name.endsWith(".apk", ignoreCase = true)
-        val openPi = openFilePendingIntent(opened, name)
+        val isApk = entry.name.endsWith(".apk", ignoreCase = true)
+        val openPi = receivedFilePendingIntent(entry.id)
         val builder = NotificationCompat.Builder(this, CHANNEL_EVENTS)
             .setSmallIcon(android.R.drawable.ic_menu_save)
             .setContentTitle(getString(R.string.file_received_title))
             .setContentText(
                 getString(
                     if (isApk) R.string.file_received_apk_text else R.string.file_received_text,
-                    opened.displayPath
+                    entry.displayPath
                 )
             )
             .setStyle(
                 NotificationCompat.BigTextStyle()
-                    .bigText("$name\n${opened.displayPath}")
+                    .bigText("${entry.name}\n${entry.displayPath}")
             )
             .setAutoCancel(true)
         if (openPi != null) {
@@ -1303,7 +1262,6 @@ class SyncService : Service() {
                 )
             )
         } else {
-            // FileProvider 不可用时至少还能回到 App。
             builder.setContentIntent(mainPendingIntent())
         }
         // APK 在 Android 8+ 要用户允许「安装未知应用」，否则点通知只会被系统拒绝。
@@ -1324,20 +1282,23 @@ class SyncService : Service() {
         }
     }
 
-    /**
-     * 通知 MainActivity「刚收到文件」：更新前台的「最近收到的文件」文字。
-     * 用应用内广播（同 ACTION_STATUS 一样的方式），只在本 App 的 Activity 间传播。
-     */
-    private fun notifyActivityFileReceived(name: String, opened: OpenedFile) {
-        try {
-            val intent = Intent(ACTION_FILE_RECEIVED).setPackage(packageName).apply {
-                putExtra("filename", name)
-                putExtra("mime", mimeType(name))
-                opened.uri?.toString()?.let { putExtra("uri", it) }
-                opened.file?.absolutePath?.let { putExtra("filepath", it) }
-            }
-            sendBroadcast(intent)
-        } catch (_: Exception) {}
+    private fun receivedFilePendingIntent(entryId: String): PendingIntent? {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            action = MainActivity.ACTION_OPEN_RECEIVED_FILE
+            putExtra(MainActivity.EXTRA_FILE_ID, entryId)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        return try {
+            PendingIntent.getActivity(
+                this,
+                entryId.hashCode(),
+                intent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "创建打开文件 PendingIntent 失败: ${e.message}")
+            null
+        }
     }
 
     private fun canRequestPackageInstalls(): Boolean {
@@ -1377,37 +1338,6 @@ class SyncService : Service() {
             fileNotifSeq = NOTIF_FILE_ID_BASE + 1
         }
         return fileNotifSeq
-    }
-
-    private fun openFilePendingIntent(opened: OpenedFile, name: String): PendingIntent? {
-        // Android 10+ 用 MediaStore 的 content:// URI；Android 9- 用 FileProvider 把
-        // 普通 File 暴露成 content:// URI，避免 FileUriExposedException。
-        val uri: Uri = opened.uri ?: opened.file?.let { file ->
-            try {
-                FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
-            } catch (e: Exception) {
-                Log.w(TAG, "FileProvider 生成 URI 失败: ${e.message}")
-                null
-            }
-        } ?: return null
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, mimeType(name))
-            addFlags(
-                Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                    Intent.FLAG_ACTIVITY_NEW_TASK
-            )
-        }
-        return try {
-            PendingIntent.getActivity(
-                this,
-                uri.hashCode(),
-                intent,
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            )
-        } catch (e: Exception) {
-            Log.w(TAG, "创建打开文件 PendingIntent 失败: ${e.message}")
-            null
-        }
     }
 
     private fun notifyEvent(title: String, text: String) {

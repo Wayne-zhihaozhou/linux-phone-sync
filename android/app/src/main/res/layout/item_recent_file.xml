@@ -1,26 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--「最近收到的文件」列表行：左侧图标 + 文件名（单行省略号）+ 接收时间。-->
+<!--「最近收到的文件」列表行：图标 + 文件名 + 接收时间/大小 + 更多操作。-->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:orientation="horizontal"
-    android:paddingTop="10dp"
-    android:paddingBottom="10dp"
-    android:paddingStart="4dp"
-    android:paddingEnd="4dp"
+    android:background="?attr/selectableItemBackground"
     android:clickable="true"
     android:focusable="true"
-    android:background="?attr/selectableItemBackground">
+    android:gravity="center_vertical"
+    android:minHeight="64dp"
+    android:orientation="horizontal"
+    android:paddingStart="8dp"
+    android:paddingTop="10dp"
+    android:paddingEnd="4dp"
+    android:paddingBottom="10dp">
 
-    <ImageView
+    <androidx.appcompat.widget.AppCompatImageView
         android:id="@+id/icFile"
-        android:layout_width="24dp"
-        android:layout_height="24dp"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
         android:layout_gravity="center_vertical"
         android:layout_marginEnd="12dp"
+        android:importantForAccessibility="no"
         android:src="@android:drawable/ic_menu_save"
-        android:drawableTint="?attr/colorPrimary"
-        android:contentDescription="@string/open_last_file" />
+        app:tint="?attr/colorPrimary" />
 
     <LinearLayout
         android:layout_width="0dp"
@@ -32,10 +35,10 @@
             android:id="@+id/tvName"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:maxLines="1"
             android:ellipsize="end"
-            android:textSize="15sp"
+            android:maxLines="1"
             android:textColor="?android:attr/textColorPrimary"
+            android:textSize="15sp"
             android:textStyle="bold" />
 
         <TextView
@@ -43,10 +46,22 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
-            android:maxLines="1"
             android:ellipsize="end"
-            android:textSize="12sp"
-            android:textColor="?android:attr/textColorSecondary" />
+            android:maxLines="1"
+            android:textColor="?android:attr/textColorSecondary"
+            android:textSize="12sp" />
     </LinearLayout>
+
+    <!-- 点击弹出「打开 / 移除记录 / 删除文件」；长按整行同样触发。 -->
+    <TextView
+        android:id="@+id/btnMore"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="@string/recent_actions"
+        android:gravity="center"
+        android:text="@string/recent_more"
+        android:textColor="?android:attr/textColorSecondary"
+        android:textSize="20sp" />
 
 </LinearLayout>

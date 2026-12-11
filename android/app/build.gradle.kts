@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.linearphonesync"
         minSdk = 24
         targetSdk = 34
-        versionCode = 6
-        versionName = "0.3.3"
+        versionCode = 7
+        versionName = "0.4.0"
     }
 
     buildTypes {
@@ -38,6 +38,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.activity:activity-ktx:1.9.1")
+    implementation("androidx.recyclerview:recyclerview:1.3.2")
 }
 
 // 编译 debug 后，把产物复制为带版本号的文件名到 dist/（如 linux-phone-sync-0.3.3-debug.apk）。

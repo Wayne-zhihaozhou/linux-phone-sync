@@ -1,14 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<!--
+  主界面：上方是连接/发送等固定操作区，下方是「最近收到的文件」列表。
+  列表自身使用 RecyclerView 滚动，不再嵌在 ScrollView 里，避免嵌套滚动与
+  懒加载重入问题。
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:fillViewport="true">
+    android:orientation="vertical">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="16dp">
+        android:paddingStart="16dp"
+        android:paddingTop="16dp"
+        android:paddingEnd="16dp">
 
         <EditText
             android:id="@+id/etHost"
@@ -18,8 +26,7 @@
             android:importantForAutofill="no"
             android:inputType="textUri" />
 
-        <!-- 连接 / 断开：单一切换按钮（未连接显示「连接」，已连接显示「断开」）。
-             样式与下方按钮统一，均使用主题默认 Button 外观。 -->
+        <!-- 连接 / 断开：单一切换按钮（未连接显示「连接」，已连接显示「断开」）。 -->
         <Button
             android:id="@+id/btnConnect"
             android:layout_width="match_parent"
@@ -35,46 +42,92 @@
             android:layout_marginTop="8dp"
             android:text="@string/send_file" />
 
-        <!-- 删除旧文件：放在「选择文件发送到电脑」正下方，紧挨着 -->
-        <Button
-            android:id="@+id/btnDeleteOldFiles"
+        <!-- 最近文件标题 + 数量 + 管理入口 -->
+        <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="@string/delete_old_files_btn" />
-
-        <TextView
-            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="24dp"
-            android:text="@string/section_last_file"
-            android:textStyle="bold" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-        <FrameLayout
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1"
-            android:layout_marginTop="6dp">
-
-            <!-- 最近收到的文件列表：内部滚动 + 下滑懒加载（每次追加 10 条） -->
-            <ListView
-                android:id="@+id/lvRecentFiles"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:divider="@android:color/transparent"
-                android:dividerHeight="6dp"
-                android:scrollbars="vertical" />
-
-            <!-- 列表为空时的占位提示（作为 ListView 的 emptyView） -->
             <TextView
-                android:id="@+id/tvEmpty"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="@string/section_last_file"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvRecentCount"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_gravity="center"
-                android:text="@string/recent_files_empty"
-                android:textColor="#888888"
-                android:textSize="14sp" />
-        </FrameLayout>
+                android:layout_marginEnd="8dp"
+                android:textColor="?android:attr/textColorSecondary"
+                android:textSize="13sp" />
 
+            <TextView
+                android:id="@+id/btnRecentMenu"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:padding="8dp"
+                android:text="@string/recent_manage"
+                android:textColor="?attr/colorPrimary"
+                android:textSize="14sp" />
+        </LinearLayout>
     </LinearLayout>
-</ScrollView>
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="4dp"
+        android:layout_weight="1">
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/rvRecentFiles"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipToPadding="false"
+            android:overScrollMode="ifContentScrolls"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="16dp"
+            android:scrollbars="vertical" />
+
+        <!-- 列表为空时的占位提示 -->
+        <LinearLayout
+            android:id="@+id/emptyRecent"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:padding="24dp"
+            android:visibility="gone">
+
+            <androidx.appcompat.widget.AppCompatImageView
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:alpha="0.3"
+                android:importantForAccessibility="no"
+                android:src="@android:drawable/ic_menu_save"
+                app:tint="?attr/colorPrimary" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="@string/recent_files_empty"
+                android:textSize="16sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="@string/recent_empty_hint"
+                android:textColor="?android:attr/textColorSecondary"
+                android:textSize="13sp" />
+        </LinearLayout>
+    </FrameLayout>
+</LinearLayout>
