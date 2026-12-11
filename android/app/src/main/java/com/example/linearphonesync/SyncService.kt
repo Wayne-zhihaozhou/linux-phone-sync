@@ -103,6 +103,7 @@ class SyncService : Service() {
         // Service -> Activity 的应用内广播
         const val ACTION_CLIPBOARD_UPDATE = "com.example.linearphonesync.ACTION_CLIPBOARD_UPDATE"
         const val ACTION_STATUS = "com.example.linearphonesync.ACTION_STATUS"
+        const val ACTION_FILE_RECEIVED = "com.example.linearphonesync.ACTION_FILE_RECEIVED"
         const val ACTION_EXIT = "com.example.linearphonesync.ACTION_EXIT"
         const val EXTRA_TEXT = "text"
         const val EXTRA_CONNECTED = "connected"
@@ -341,7 +342,7 @@ class SyncService : Service() {
 
             val hello = JSONObject()
                 .put("type", "hello")
-                .put("device", Build.MODEL ?: "Android")
+                .put("device", "${Build.MODEL ?: "Android"}/${appVersion()}")
                 .put(
                     "features",
                     JSONArray()
@@ -1035,14 +1036,20 @@ class SyncService : Service() {
                 throw IOException("文件不完整：收到 ${inc.received} 字节，预期 ${inc.size} 字节")
             }
             StorageHelper.finish(this, inc.opened)
+            // 用 commit() 同步落盘：部分厂商 ROM 会在后台立刻杀进程，apply() 的异步
+            // 磁盘写入可能来不及完成，导致下次打开 App 时「最近收到的文件」是空的。
+            // 这里运行在接收线程（非主线程），同步写一个很小的 XML 不会卡 UI。
             prefs.edit()
                 .putString("last_file_name", inc.name)
                 .putString("last_file_path", inc.opened.displayPath)
                 .putString("last_file_mime", mimeType(inc.name))
                 .putString("last_file_uri", inc.opened.uri?.toString())
                 .putString("last_file_filepath", inc.opened.file?.absolutePath)
-                .apply()
+                .commit()
             notifyFileReceived(inc.name, inc.opened)
+            // 通知 App（MainActivity）刷新「最近收到的文件」：Service 在后台写 prefs，
+            // 若 App 正前台显示，必须靠这条广播才能实时更新 tvLastFile，否则不会变。
+            notifyActivityFileReceived(inc.name, inc.opened)
             sendControl(
                 JSONObject()
                     .put("type", "download_result")
@@ -1264,6 +1271,22 @@ class SyncService : Service() {
         }
     }
 
+    /**
+     * 通知 MainActivity「刚收到文件」：更新前台的「最近收到的文件」文字。
+     * 用应用内广播（同 ACTION_STATUS 一样的方式），只在本 App 的 Activity 间传播。
+     */
+    private fun notifyActivityFileReceived(name: String, opened: OpenedFile) {
+        try {
+            val intent = Intent(ACTION_FILE_RECEIVED).setPackage(packageName).apply {
+                putExtra("filename", name)
+                putExtra("mime", mimeType(name))
+                opened.uri?.toString()?.let { putExtra("uri", it) }
+                opened.file?.absolutePath?.let { putExtra("filepath", it) }
+            }
+            sendBroadcast(intent)
+        } catch (_: Exception) {}
+    }
+
     private fun canRequestPackageInstalls(): Boolean {
         return Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
             try {
@@ -1381,6 +1404,16 @@ class SyncService : Service() {
             ) == PackageManager.PERMISSION_GRANTED
 
     // ------------------------------------------------------------------ 工具
+    /** 当前 APK 版本名：随 hello 上报，便于在主机日志里确认手机装的是哪个包。 */
+    private fun appVersion(): String {
+        return try {
+            @Suppress("DEPRECATION")
+            packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
     private fun mimeType(name: String): String {
         val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
         return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)

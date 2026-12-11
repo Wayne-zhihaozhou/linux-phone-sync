@@ -1,3 +1,13 @@
 <resources>
-    <style name="Theme.PhoneSync" parent="Theme.AppCompat.Light.NoActionBar" />
+    <style name="Theme.PhoneSync" parent="Theme.AppCompat.Light.NoActionBar">
+        <!--
+          必须显式定义主色。AppCompat 的 Light 主题默认 colorPrimary 是
+          material_grey_100（#FFF5F5F5，接近白色）：
+          「最近收到的文件」用 ?attr/colorPrimary 作文字/图标颜色，结果白底白字，
+          文件明明已收到并写入，界面看起来却是空的。
+        -->
+        <item name="colorPrimary">#1A73E5</item>
+        <item name="colorPrimaryDark">#1557B0</item>
+        <item name="colorAccent">#1A73E5</item>
+    </style>
 </resources>
