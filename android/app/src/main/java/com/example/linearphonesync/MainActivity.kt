@@ -83,6 +83,10 @@ class MainActivity : AppCompatActivity() {
     private var allFiles = mutableListOf<RecentEntry>()
     /** 当前已渲染的行数（含提示行）。 */
     private var shownCount = 0
+    /** true 时正在 flush() 中：notifyDataSetChanged 会同步触发 onScroll，此时应拦截其重入。 */
+    private var flushing = false
+    /** 单调递增的追加序列号，用于在日志中确定 appendNextPage 的真实调用顺序。 */
+    private var appSeq = 0
     private var syncReceiver: BroadcastReceiver? = null
     private var notificationAsked = false
 
@@ -115,31 +119,47 @@ class MainActivity : AppCompatActivity() {
 
     /** 懒加载适配器：内部维护已渲染的行，外部按需追加下一页。 */
     private inner class RecentFilesAdapter : BaseAdapter() {
-        private val ctx: Context
+        // 列表行引用了 ?attr/colorPrimary、?attr/selectableItemBackground 等 AppCompat 主题
+        // 属性；applicationContext 是无应用主题的 platform 基线主题，解析不到会抛
+        // UnsupportedOperationException 导致首个文件行布局时整进程闪退。用已套 AppCompat
+        // 主题的主界面上下文 inflate 即可正确解析。
+        private val ctx = this@MainActivity
         private val rows = mutableListOf<Row>()
         private var timeFmt: SimpleDateFormat? = null
-
-        init {
-            ctx = this@MainActivity.applicationContext
-        }
+        /** 是否已追加过「已全部显示」提示：保证整份列表只出现一次，不被滚动监听重复追加。 */
+        private var hintShown = false
 
         fun clear() {
             rows.clear()
+            hintShown = false
             notifyDataSetChanged()
         }
 
+        /** 追加一条文件行：只改内存数据，不调用 notify（见 flush）。 */
         fun addFile(entry: RecentEntry) {
             rows.add(Row.File(entry))
-            notifyDataSetChanged()
         }
 
+        /** 追加一条提示行：只改内存数据，调用方需随后调用 flush 才刷新视图。 */
         fun addHint(text: String) {
             rows.add(Row.Hint(text))
+            hintShown = true
+        }
+
+        /**
+         * 批量改动完成后统一通知一次。
+         *
+         * 之前每次 `addFile`/`addHint` 都立即 `notifyDataSetChanged()`：列表重排会同步触发
+         * 滚动监听的 `onScroll`，而此时 `shownCount` 还在本页循环里未更新（仍是旧值），于是
+         * 监听器判定「还有更多」再次调用追加方法，导致文件行与「已全部显示」提示被递归重复渲染。
+         * 改为攒够一整页再只通知一次，重排前 shownCount 已是本页结束值，滚动监听不会被中途触发。
+         */
+        fun flush() {
             notifyDataSetChanged()
         }
 
-        fun entryAt(pos: Int): RecentEntry? =
-            rows.getOrNull(pos)?.let { if (it is Row.File) it.entry else null }
+        /** 是否已渲染过「已全部显示」提示（供外部决定是否还需追加一次）。 */
+        fun hasHint(): Boolean = hintShown
 
         override fun getViewTypeCount(): Int = 2
 
@@ -166,6 +186,10 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     tvMeta.visibility = View.GONE
                 }
+                // 点击行打开文件：ListView 嵌套在外层 ScrollView 中时，ListView.setOnItemClickListener
+                // 的点击经常无法触发（触摸被外层 ScrollView / 行本身拦截），因此直接给行视图本身
+                // 设监听器来可靠地响应点击。
+                view.setOnClickListener { openRecent(entry) }
                 view
             } else {
                 val tv = TextView(ctx)
@@ -332,6 +356,8 @@ class MainActivity : AppCompatActivity() {
         // 数据无变化且已非空时直接返回，避免重复刷新（Service 收到文件会连续写多个 key）。
         if (next == allFiles && recentAdapter.getCount() > 0) return
         allFiles = next
+        // 临时调试：记录本次重建读取到的历史条数。
+        Log.i(TAG, "RECENT reload count=${next.size}")
         // 每次内容变化都从头重建并展示第一页；用户下滑继续懒加载后续条目。
         loadFirstPage()
     }
@@ -340,18 +366,30 @@ class MainActivity : AppCompatActivity() {
     private fun loadFirstPage() {
         recentAdapter.clear()
         shownCount = 0
-        appendNextPage()
+        appendNextPage("LOAD")
     }
 
     /** 在已渲染内容后追加下一页，直到全部展示或触发「已全部显示」提示。 */
-    private fun appendNextPage() {
+    private fun appendNextPage(label: String = "load") {
+        // 重入防护：flush() 的 notifyDataSetChanged 会同步触发 onScroll；此时若再次进入，
+        // before/shownCount 已被本页逻辑改对，但 rows 还没加入本应追加的条目，导致同一页被重复渲染、
+        // shownCount 永远追不上 allFiles.size（「已全部显示」提示因此永不出现）。在 flush 期间拦截即可。
+        if (flushing) return
+        val seq = ++appSeq
+        Log.i(TAG, "RECENT appendNextPage #$seq ENTRY label=$label getCountBefore=${recentAdapter.getCount()} shownCount=$shownCount")
         val before = shownCount
         val after = minOf(before + RECENT_PAGE_SIZE, allFiles.size)
+        // 先把本行文件全部加入内存，最后只 flush 一次。这样每次通知前 shownCount 已是本页
+        // 结束时的值，滚动监听不会被中途的 notifyDataSetChanged 重新触发。
         for (i in before until after) recentAdapter.addFile(allFiles[i])
         shownCount = after
-        if (shownCount == allFiles.size && allFiles.isNotEmpty()) {
+        if (shownCount == allFiles.size && allFiles.isNotEmpty() && !recentAdapter.hasHint()) {
             recentAdapter.addHint(getString(R.string.recent_load_all_hint))
         }
+        flushing = true
+        recentAdapter.flush()
+        flushing = false
+        Log.i(TAG, "RECENT appendNextPage label=$label before=$before after=$after totalRows=${recentAdapter.getCount()} filesShown=$shownCount allFiles=${allFiles.size}")
     }
 
     /** 从 prefs 读取「最近收到的文件」历史（最新在前），解析失败时返回空列表。 */
@@ -396,6 +434,8 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val uri = resolveRecentUri(e)
+        // 临时调试：确认点击能走到「打开/安装」，并记录解析出的 URI（用于验证点击有效性）。
+        Log.i(TAG, "OPEN name=${e.name} mime=${e.mime} resolvedUri=$uri")
         if (uri == null) {
             Toast.makeText(this, getString(R.string.no_app_for_file), Toast.LENGTH_SHORT).show()
             return
@@ -440,13 +480,12 @@ class MainActivity : AppCompatActivity() {
             ) {
                 // 滚动到接近底部时懒加载下一页：每次追加 RECENT_PAGE_SIZE 条。
                 if (firstVisibleItem + visibleItemCount >= totalItemCount - 1 && shownCount < allFiles.size) {
-                    appendNextPage()
+                    appendNextPage("SCROLL")
+                } else {
+                    Log.i(TAG, "RECENT scroll-guard skip firstVis=$firstVisibleItem vis=$visibleItemCount total=$totalItemCount shownCount=$shownCount size=${allFiles.size}")
                 }
             }
         })
-        lvRecentFiles.setOnItemClickListener { _, _, position, _ ->
-            recentAdapter.entryAt(position)?.let(::openRecent)
-        }
     }
 
     /** 读取 AppCompat 主题主色，取不到时回落到一个安全的蓝色。 */
