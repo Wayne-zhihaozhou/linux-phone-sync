@@ -1,4 +1,4 @@
-package com.example.linearphonesync
+package com.linux.phonesync
 
 import android.content.ContentUris
 import android.content.Context
@@ -14,7 +14,7 @@ import androidx.annotation.RequiresApi
 @RequiresApi(29)
 object DownloadsLookup {
 
-    /** 在公共下载目录 Download/LinuxPhoneSync 里按文件名找文件，返回 content:// URI。 */
+    /** 在公共下载目录 Download/linux-phone-sync 里按文件名找文件，返回 content:// URI。 */
     fun findByName(context: Context, name: String): Uri? {
         val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
         val projection = arrayOf(MediaStore.Downloads._ID)
@@ -25,7 +25,7 @@ object DownloadsLookup {
             collection,
             projection,
             selection,
-            arrayOf(name, "Download/LinuxPhoneSync%"),
+            arrayOf(name, "Download/linux-phone-sync%"),
             null
         )?.use { cursor ->
             if (cursor.moveToFirst()) {

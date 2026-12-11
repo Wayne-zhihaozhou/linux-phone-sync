@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "com.example.linearphonesync"
+    namespace = "com.linux.phonesync"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.example.linearphonesync"
+        applicationId = "com.linux.phonesync"
         minSdk = 24
         targetSdk = 34
         versionCode = 7

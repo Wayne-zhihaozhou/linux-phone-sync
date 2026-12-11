@@ -46,7 +46,7 @@ if command -v nautilus >/dev/null 2>&1; then
     SCRIPT_DIR="$DATA_HOME/nautilus/scripts"
     mkdir -p "$EXT_DIR" "$SCRIPT_DIR"
 
-    cat > "$EXT_DIR/linux_phone_sync.py" <<PYEOF
+    cat > "$EXT_DIR/linux-phone-sync.py" <<PYEOF
 # -*- coding: utf-8 -*-
 # Linux Phone Sync - Nautilus 右键「发送到手机」
 import os
@@ -104,7 +104,7 @@ class SendToPhoneExtension(GObject.GObject, Nautilus.MenuProvider):
         if not any(f.get_uri_scheme() == "file" for f in files):
             return ()
         item = Nautilus.MenuItem(
-            name="LinuxPhoneSync::send_to_phone",
+            name="linux-phone-sync::send_to_phone",
             label="发送到手机",
             tip="通过 Linux Phone Sync 发送到手机",
             icon="",

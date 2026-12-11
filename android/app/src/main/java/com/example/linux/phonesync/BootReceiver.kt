@@ -1,4 +1,4 @@
-package com.example.linearphonesync
+package com.linux.phonesync
 
 import android.content.BroadcastReceiver
 import android.content.Context

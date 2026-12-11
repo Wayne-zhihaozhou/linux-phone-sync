@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "LinuxPhoneSync"
+rootProject.name = "linux-phone-sync"
 include(":app")

@@ -1,4 +1,4 @@
-package com.example.linearphonesync
+package com.linux.phonesync
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -55,7 +55,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   - 主机剪贴板 -> 本机剪贴板（后台直接写）；
  *   - 本机剪贴板 -> 主机（Android 10+ 后台读受限，用 1px 悬浮窗短暂取得焦点来读）；
  *   - 手机文件 -> 主机（流式上传）；
- *   - 主机文件 -> 手机（保存到 Download/LinuxPhoneSync，Android 10+ 用 MediaStore）。
+ *   - 主机文件 -> 手机（保存到 Download/linux-phone-sync，Android 10+ 用 MediaStore）。
  */
 class SyncService : Service() {
 
@@ -93,15 +93,15 @@ class SyncService : Service() {
         private const val NOTIF_FILE_ID_BASE = 2000
 
         // 启动/停止/发送文件/立即同步剪贴板指令（Activity -> Service）
-        const val ACTION_CONNECT = "com.example.linearphonesync.ACTION_CONNECT"
-        const val ACTION_DISCONNECT = "com.example.linearphonesync.ACTION_DISCONNECT"
-        const val ACTION_SEND_FILE = "com.example.linearphonesync.ACTION_SEND_FILE"
-        const val ACTION_SYNC_CLIPBOARD = "com.example.linearphonesync.ACTION_SYNC_CLIPBOARD"
+        const val ACTION_CONNECT = "com.linux.phonesync.ACTION_CONNECT"
+        const val ACTION_DISCONNECT = "com.linux.phonesync.ACTION_DISCONNECT"
+        const val ACTION_SEND_FILE = "com.linux.phonesync.ACTION_SEND_FILE"
+        const val ACTION_SYNC_CLIPBOARD = "com.linux.phonesync.ACTION_SYNC_CLIPBOARD"
 
         // Service -> Activity 的应用内广播
-        const val ACTION_CLIPBOARD_UPDATE = "com.example.linearphonesync.ACTION_CLIPBOARD_UPDATE"
-        const val ACTION_STATUS = "com.example.linearphonesync.ACTION_STATUS"
-        const val ACTION_EXIT = "com.example.linearphonesync.ACTION_EXIT"
+        const val ACTION_CLIPBOARD_UPDATE = "com.linux.phonesync.ACTION_CLIPBOARD_UPDATE"
+        const val ACTION_STATUS = "com.linux.phonesync.ACTION_STATUS"
+        const val ACTION_EXIT = "com.linux.phonesync.ACTION_EXIT"
         const val EXTRA_TEXT = "text"
         const val EXTRA_CONNECTED = "connected"
         const val EXTRA_STATUS_TEXT = "status_text"

@@ -1,4 +1,4 @@
-package com.example.linearphonesync
+package com.linux.phonesync
 
 import android.content.Context
 import android.net.Uri
@@ -19,7 +19,7 @@ data class OpenedFile(
 
 /**
  * 保存手机收到的文件。
- *  - Android 10+：MediaStore 写入公共 Download/LinuxPhoneSync，无需存储权限；
+ *  - Android 10+：MediaStore 写入公共 Download/linux-phone-sync，无需存储权限；
  *  - Android 9-：有 WRITE_EXTERNAL_STORAGE 时写公共目录，否则退到 App 专属目录。
  */
 object StorageHelper {
@@ -63,9 +63,9 @@ object StorageHelper {
                 base = public
             }
         }
-        var dir = File(base, "LinuxPhoneSync")
+        var dir = File(base, "linux-phone-sync")
         if (!dir.exists() && !dir.mkdirs()) {
-            dir = File(fallbackBase, "LinuxPhoneSync")
+            dir = File(fallbackBase, "linux-phone-sync")
             if (!dir.exists() && !dir.mkdirs()) {
                 throw IOException("无法创建下载目录: ${dir.absolutePath}")
             }

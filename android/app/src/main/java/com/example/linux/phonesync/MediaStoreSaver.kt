@@ -1,4 +1,4 @@
-package com.example.linearphonesync
+package com.linux.phonesync
 
 import android.content.ContentValues
 import android.content.Context
@@ -23,7 +23,7 @@ object MediaStoreSaver {
             put(MediaStore.Downloads.MIME_TYPE, mime)
             put(
                 MediaStore.Downloads.RELATIVE_PATH,
-                Environment.DIRECTORY_DOWNLOADS + "/LinuxPhoneSync"
+                Environment.DIRECTORY_DOWNLOADS + "/linux-phone-sync"
             )
             put(MediaStore.Downloads.IS_PENDING, 1)
         }
@@ -49,7 +49,7 @@ object MediaStoreSaver {
             stream = stream,
             uri = uri,
             file = null,
-            displayPath = "Download/LinuxPhoneSync/$name"
+            displayPath = "Download/linux-phone-sync/$name"
         )
     }
 

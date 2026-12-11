@@ -1,4 +1,4 @@
-package com.example.linearphonesync
+package com.linux.phonesync
 
 import android.content.Context
 import android.os.Handler
@@ -49,7 +49,7 @@ object RecentFilesStore {
         val uri: String?,
         /** Android 9- 或回退到 App 目录时的普通文件路径。 */
         val filepath: String?,
-        /** 给用户看的保存位置，如 Download/LinuxPhoneSync/photo.jpg。 */
+        /** 给用户看的保存位置，如 Download/linux-phone-sync/photo.jpg。 */
         val displayPath: String,
         val receivedAt: Long
     )
@@ -247,7 +247,7 @@ object RecentFilesStore {
                         uri = uri,
                         filepath = filepath,
                         displayPath = obj.optString("displayPath", "").ifBlank {
-                            filepath ?: "Download/LinuxPhoneSync/$name"
+                            filepath ?: "Download/linux-phone-sync/$name"
                         },
                         receivedAt = obj.optLong(
                             "receivedAt",
@@ -285,7 +285,7 @@ object RecentFilesStore {
                             size = -1L,
                             uri = uri,
                             filepath = filepath,
-                            displayPath = filepath ?: "Download/LinuxPhoneSync/$name",
+                            displayPath = filepath ?: "Download/linux-phone-sync/$name",
                             receivedAt = obj.optLong("ts", 0L)
                         )
                     )
@@ -303,7 +303,7 @@ object RecentFilesStore {
                 val uri = prefs.getString("last_file_uri", null)?.takeIf { it.isNotBlank() }
                 val displayPath = prefs.getString("last_file_path", null)?.takeIf { it.isNotBlank() }
                     ?: filepath
-                    ?: "Download/LinuxPhoneSync/$name"
+                    ?: "Download/linux-phone-sync/$name"
                 val fileTime = filepath?.let {
                     runCatching { File(it).lastModified() }.getOrDefault(0L)
                 } ?: 0L

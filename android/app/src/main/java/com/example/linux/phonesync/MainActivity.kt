@@ -1,4 +1,4 @@
-package com.example.linearphonesync
+package com.linux.phonesync
 
 import android.Manifest
 import android.app.AlertDialog
@@ -52,14 +52,14 @@ class MainActivity : AppCompatActivity() {
 
         /** PackageInstaller 会话安装结果的回调 action（PendingIntent -> MainActivity）。 */
         private const val ACTION_APK_INSTALL_RESULT =
-            "com.example.linearphonesync.ACTION_APK_INSTALL_RESULT"
+            "com.linux.phonesync.ACTION_APK_INSTALL_RESULT"
 
         /**
          * 通知里点「打开/安装」时交给本 Activity 处理。
          * Service 不再自己拼 ACTION_VIEW，这样通知与首页列表共用同一套解析/安装逻辑。
          */
         const val ACTION_OPEN_RECEIVED_FILE =
-            "com.example.linearphonesync.ACTION_OPEN_RECEIVED_FILE"
+            "com.linux.phonesync.ACTION_OPEN_RECEIVED_FILE"
         const val EXTRA_FILE_ID = "recent_file_id"
 
         private const val TAG = "MainActivity"
@@ -395,9 +395,9 @@ class MainActivity : AppCompatActivity() {
     private fun findLegacyFile(name: String): Uri? {
         val dirs = mutableListOf<File>()
         Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-            ?.let { dirs.add(File(it, "LinuxPhoneSync")) }
+            ?.let { dirs.add(File(it, "linux-phone-sync")) }
         getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-            ?.let { dirs.add(File(it, "LinuxPhoneSync")) }
+            ?.let { dirs.add(File(it, "linux-phone-sync")) }
         for (dir in dirs) {
             val file = File(dir, name)
             if (!file.exists()) continue
