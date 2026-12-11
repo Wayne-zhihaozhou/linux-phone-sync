@@ -64,6 +64,12 @@ class SyncService : Service() {
     companion object {
         const val TAG = "SyncService"
 
+        /** 「最近收到的文件」历史列表 key（与 MainActivity 保持一致：JSON 数组，最新在前）。 */
+        private const val KEY_RECENT_HISTORY = "recent_files_history"
+
+        /** 「最近收到的文件」历史缓存上限，避免 prefs 无限增长。 */
+        private const val MAX_RECENT_FILES = 100
+
         private const val OP_CONTROL = 1      // 与 host/daemon.py 完全一致
         private const val OP_FILEDATA = 2
         private const val DEFAULT_PORT = 5342
@@ -1023,6 +1029,45 @@ class SyncService : Service() {
         }
     }
 
+    /** 将收到的文件追加到「最近收到的文件」历史（最新在前，超过 MAX_RECENT_FILES 丢弃最旧）。 */
+    private fun appendRecentFileHistory(
+        name: String,
+        mime: String,
+        uriStr: String?,
+        filepath: String?
+    ) {
+        try {
+            val existing = prefs.getString(KEY_RECENT_HISTORY, null)
+            // 解析旧历史（最新在前）；无或损坏时从头开始。
+            val items = mutableListOf<JSONObject>()
+            if (existing != null && existing.isNotEmpty()) {
+                val arr = JSONArray(existing)
+                var i = 0
+                while (i < arr.length()) {
+                    arr.get(i)?.let { items.add(it as JSONObject) }
+                    i++
+                }
+            }
+            // 新一条插到最前，超过上限丢弃最旧。
+            items.add(
+                0,
+                JSONObject()
+                    .put("name", name)
+                    .put("mime", mime)
+                    .put("uri", uriStr ?: "")
+                    .put("filepath", filepath ?: "")
+                    .put("ts", System.currentTimeMillis())
+            )
+            while (items.size > MAX_RECENT_FILES) items.removeAt(items.size - 1)
+            // 写回（android.org.json 无 insert，用 put 重建数组）。
+            val out = JSONArray()
+            for (o in items) out.put(o)
+            prefs.edit().putString(KEY_RECENT_HISTORY, out.toString()).commit()
+        } catch (e: Exception) {
+            Log.w(TAG, "追加最近文件历史失败: ${e.message}")
+        }
+    }
+
     private fun finishIncoming() {
         val inc = synchronized(incomingLock) {
             val cur = incoming
@@ -1046,6 +1091,14 @@ class SyncService : Service() {
                 .putString("last_file_uri", inc.opened.uri?.toString())
                 .putString("last_file_filepath", inc.opened.file?.absolutePath)
                 .commit()
+            // 追加到「最近收到的文件」历史（最新在前，超过上限丢弃最旧）；
+            // MainActivity 前台时靠 prefs 监听器会自动刷新列表。
+            appendRecentFileHistory(
+                inc.name,
+                mimeType(inc.name),
+                inc.opened.uri?.toString(),
+                inc.opened.file?.absolutePath
+            )
             notifyFileReceived(inc.name, inc.opened)
             // 通知 App（MainActivity）刷新「最近收到的文件」：Service 在后台写 prefs，
             // 若 App 正前台显示，必须靠这条广播才能实时更新 tvLastFile，否则不会变。

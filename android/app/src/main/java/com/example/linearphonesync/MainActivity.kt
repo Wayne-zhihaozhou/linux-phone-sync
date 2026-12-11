@@ -22,10 +22,19 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
 import android.widget.Toast
+import android.widget.AbsListView
+import android.widget.BaseAdapter
+import android.widget.ListView
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
 import java.io.File
 
 /**
@@ -44,6 +53,15 @@ class MainActivity : AppCompatActivity() {
         /** 前台「最近收到的文件」兜底刷新间隔：即便应用内广播被 ROM 拦截也能及时更新。 */
         private const val LAST_FILE_REFRESH_MS = 1_000L
 
+        /** 「最近收到的文件」懒加载每页渲染的条数；滑到底部再追加下一页。 */
+        private const val RECENT_PAGE_SIZE = 10
+
+        /** 「最近收到的文件」历史缓存上限，避免 prefs 无限增长。 */
+        private const val MAX_RECENT_FILES = 100
+
+        /** prefs 中「最近收到的文件」历史列表的 key（JSON 数组，最新一条在前）。 */
+        private const val KEY_RECENT_HISTORY = "recent_files_history"
+
         /** PackageInstaller 会话安装结果的回调 action（PendingIntent -> MainActivity）。 */
         private const val ACTION_APK_INSTALL_RESULT =
             "com.example.linearphonesync.ACTION_APK_INSTALL_RESULT"
@@ -57,35 +75,118 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnConnect: Button
     private lateinit var btnDisconnect: Button
     private lateinit var btnSendFile: Button
-    private lateinit var tvLastFile: TextView
     private lateinit var tvVersion: TextView
+    private lateinit var lvRecentFiles: ListView
+    private lateinit var tvEmpty: TextView
+    private lateinit var recentAdapter: RecentFilesAdapter
+    /** 「最近收到的文件」完整历史（最新在前），懒加载时按需取前 N 条渲染。 */
+    private var allFiles = mutableListOf<RecentEntry>()
+    /** 当前已渲染的行数（含提示行）。 */
+    private var shownCount = 0
     private var syncReceiver: BroadcastReceiver? = null
     private var notificationAsked = false
-    /** 已显示的「最近收到的文件」名称，避免兜底轮询每秒重复刷新界面。 */
-    private var shownLastName: String? = null
 
     /**
-     * 「最近收到的文件」直接跟随 SharedPreferences 里的 last_file_name 变化刷新。
-     * 之前只靠广播/onResume：App 在前台时收到文件，界面不会更新（显示「暂无」或旧文件），
-     * 看起来就像列表是空的。监听 prefs 在同一进程内一定能收到 Service 写入的变更。
+     * 「最近收到的文件」历史跟随 SharedPreferences 变更刷新：Service 在后台写入
+     * last_file_name / recent_files_history 时，监听器在同一进程内必会收到回调，
+     * 因此不再依赖每秒轮询。命中任一相关 key 时重新加载列表即可。
      */
-    private val lastFilePrefListener =
+    private val recentFilesPrefListener =
         SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null || key == "last_file_name") {
-                updateLastFileUi()
+            if (key == "last_file_name" || key == KEY_RECENT_HISTORY) {
+                refreshRecentHistory()
             }
         }
 
-    private val uiRefreshHandler = Handler(Looper.getMainLooper())
+    /** 「最近收到的文件」一条记录：name 用于显示/打开，uri/filepath 用于解析 URI。 */
+    data class RecentEntry(
+        val name: String,
+        val mime: String,
+        val uri: String?,
+        val filepath: String?,
+        val ts: Long
+    )
 
-    /**
-     * 前台兜底轮询：个别厂商 ROM 会拦截/丢弃应用内广播，
-     * 仅靠广播仍可能不刷新；这里每秒从 prefs 读一次，保证界面最终一致。
-     */
-    private val uiRefreshRunnable = object : Runnable {
-        override fun run() {
-            updateLastFileUi()
-            uiRefreshHandler.postDelayed(this, LAST_FILE_REFRESH_MS)
+    /** 列表数据行：文件条目或「已全部显示」提示。 */
+    sealed class Row {
+        data class File(val entry: RecentEntry) : Row()
+        data class Hint(val text: String) : Row()
+    }
+
+    /** 懒加载适配器：内部维护已渲染的行，外部按需追加下一页。 */
+    private inner class RecentFilesAdapter : BaseAdapter() {
+        private val ctx: Context
+        private val rows = mutableListOf<Row>()
+        private var timeFmt: SimpleDateFormat? = null
+
+        init {
+            ctx = this@MainActivity.applicationContext
+        }
+
+        fun clear() {
+            rows.clear()
+            notifyDataSetChanged()
+        }
+
+        fun addFile(entry: RecentEntry) {
+            rows.add(Row.File(entry))
+            notifyDataSetChanged()
+        }
+
+        fun addHint(text: String) {
+            rows.add(Row.Hint(text))
+            notifyDataSetChanged()
+        }
+
+        fun entryAt(pos: Int): RecentEntry? =
+            rows.getOrNull(pos)?.let { if (it is Row.File) it.entry else null }
+
+        override fun getViewTypeCount(): Int = 2
+
+        override fun getItemViewType(position: Int): Int =
+            if (rows[position] is Row.File) 0 else 1
+
+        override fun getCount(): Int = rows.size
+
+        override fun getItem(position: Int) = rows[position]
+
+        override fun getItemId(position: Int): Long = position.toLong()
+
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+            return if (getItemViewType(position) == 0) {
+                val view = LayoutInflater.from(ctx)
+                    .inflate(R.layout.item_recent_file, parent, false)
+                val entry = (rows[position] as Row.File).entry
+                view.findViewById<TextView>(R.id.tvName).text = entry.name
+                val meta = timeFormatted(entry.ts)
+                val tvMeta = view.findViewById<TextView>(R.id.tvMeta)
+                if (meta.isNotEmpty()) {
+                    tvMeta.visibility = View.VISIBLE
+                    tvMeta.text = meta
+                } else {
+                    tvMeta.visibility = View.GONE
+                }
+                view
+            } else {
+                val tv = TextView(ctx)
+                val text = (rows[position] as Row.Hint).text
+                tv.text = text
+                tv.setPadding(24, 12, 24, 12)
+                tv.gravity = android.view.Gravity.CENTER
+                tv.setTextColor(android.graphics.Color.parseColor("#888888"))
+                tv.textSize = 12f
+                tv
+            }
+        }
+
+        private fun timeFormatted(ts: Long): String {
+            if (ts <= 0L) return ""
+            val fmt = timeFmt ?: SimpleDateFormat("MM-dd HH:mm").also { timeFmt = it }
+            return try {
+                fmt.format(java.util.Date(ts))
+            } catch (_: Exception) {
+                ""
+            }
         }
     }
 
@@ -98,15 +199,14 @@ class MainActivity : AppCompatActivity() {
         btnConnect = findViewById(R.id.btnConnect)
         btnDisconnect = findViewById(R.id.btnDisconnect)
         btnSendFile = findViewById(R.id.btnSendFile)
-        tvLastFile = findViewById(R.id.tvLastFile)
         tvVersion = findViewById(R.id.tvVersion)
+        initRecentFilesList()
         tvVersion.text = getString(R.string.version_label, getString(R.string.app_name), versionName())
         etHost.setText(prefs.getString("host", ""))
 
         btnConnect.setOnClickListener { startConnection() }
         btnDisconnect.setOnClickListener { stopConnection() }
         btnSendFile.setOnClickListener { pickFile() }
-        tvLastFile.setOnClickListener { openLastFile() }
 
         // 从安装器返回时 Activity 可能被重建，这里也要处理安装结果。
         handleApkInstallResult(intent)
@@ -225,21 +325,127 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ------------------------------------------------------------------ 最近收到的文件
-    private fun updateLastFileUi() {
-        val name = prefs.getString("last_file_name", "") ?: ""
-        if (name == shownLastName) return
-        shownLastName = name
-        if (name.isEmpty()) {
-            tvLastFile.setText(R.string.last_file_none)
-            tvLastFile.setTextColor(getColor(android.R.color.black))
-            tvLastFile.setTypeface(null, android.graphics.Typeface.NORMAL)
-            tvLastFile.setCompoundDrawablesWithIntrinsicBounds(0, 0, 0, 0)
-        } else {
-            // 只显示文件名，不显示路径；单行省略号截断长文件名。
-            tvLastFile.text = name
-            tvLastFile.setTextColor(themePrimaryColor())
-            tvLastFile.setTypeface(null, android.graphics.Typeface.BOLD)
-            tvLastFile.setCompoundDrawablesWithIntrinsicBounds(android.R.drawable.ic_menu_save, 0, 0, 0)
+    /** 重新加载「最近收到的文件」历史并刷新列表：数据变化时从头重建（最新在前），展示第一页。 */
+    private fun refreshRecentHistory() {
+        if (!::lvRecentFiles.isInitialized) return
+        val next = readRecentHistory()
+        // 数据无变化且已非空时直接返回，避免重复刷新（Service 收到文件会连续写多个 key）。
+        if (next == allFiles && recentAdapter.getCount() > 0) return
+        allFiles = next
+        // 每次内容变化都从头重建并展示第一页；用户下滑继续懒加载后续条目。
+        loadFirstPage()
+    }
+
+    /** 清空列表并渲染第一页（最多 RECENT_PAGE_SIZE 条），超出部分下滑懒加载。 */
+    private fun loadFirstPage() {
+        recentAdapter.clear()
+        shownCount = 0
+        appendNextPage()
+    }
+
+    /** 在已渲染内容后追加下一页，直到全部展示或触发「已全部显示」提示。 */
+    private fun appendNextPage() {
+        val before = shownCount
+        val after = minOf(before + RECENT_PAGE_SIZE, allFiles.size)
+        for (i in before until after) recentAdapter.addFile(allFiles[i])
+        shownCount = after
+        if (shownCount == allFiles.size && allFiles.isNotEmpty()) {
+            recentAdapter.addHint(getString(R.string.recent_load_all_hint))
+        }
+    }
+
+    /** 从 prefs 读取「最近收到的文件」历史（最新在前），解析失败时返回空列表。 */
+    private fun readRecentHistory(): MutableList<RecentEntry> {
+        val out = mutableListOf<RecentEntry>()
+        try {
+            val raw = prefs.getString(KEY_RECENT_HISTORY, null) ?: return out
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val name = o.optString("name", "")
+                if (name.isEmpty()) continue
+                out.add(
+                    RecentEntry(
+                        name = name,
+                        mime = o.optString("mime", "*/*"),
+                        uri = optStringOrNull(o, "uri"),
+                        filepath = optStringOrNull(o, "filepath"),
+                        ts = o.optLong("ts", 0L)
+                    )
+                )
+            }
+        } catch (_: Exception) {
+            Log.w(TAG, "读取最近文件历史失败")
+        }
+        return out
+    }
+
+    private fun optStringOrNull(o: JSONObject, key: String): String? {
+        val v = o.optString(key, "")
+        return if (v.isEmpty()) null else v
+    }
+
+    /** 点击某条「最近收到的文件」时打开/安装该文件。 */
+    private fun openRecent(e: RecentEntry) {
+        val isApk = e.name.endsWith(".apk", ignoreCase = true)
+        if (isApk && !canRequestPackageInstalls()) {
+            Toast.makeText(
+                this, getString(R.string.install_unknown_denied), Toast.LENGTH_LONG
+            ).show()
+            openInstallUnknownSettings()
+            return
+        }
+        val uri = resolveRecentUri(e)
+        if (uri == null) {
+            Toast.makeText(this, getString(R.string.no_app_for_file), Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (isApk) installApk(uri) else openWithViewer(uri, e.mime.ifEmpty { "*/*" })
+    }
+
+    /** 解析「最近收到的文件」的 URI：优先用保存的 URI，再用 filepath 经 FileProvider，最后按文件名回查。 */
+    private fun resolveRecentUri(e: RecentEntry): Uri? {
+        e.uri?.let { stored ->
+            runCatching { Uri.parse(stored) }.getOrNull()?.let { return it }
+        }
+        e.filepath?.let { path ->
+            try {
+                return FileProvider.getUriForFile(
+                    this, "$packageName.fileprovider", File(path)
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "FileProvider 生成 URI 失败: ${e.message}")
+            }
+        }
+        // 老版本/异常情况下可能没有存 URI/filepath，按文件名去 Download/LinuxPhoneSync 里找。
+        return findDownloadedFile(e.name)
+    }
+
+    /** 初始化「最近收到的文件」列表：绑定视图、适配器、空态与懒加载滚动监听。 */
+    private fun initRecentFilesList() {
+        lvRecentFiles = findViewById(R.id.lvRecentFiles)
+        tvEmpty = findViewById(R.id.tvEmpty)
+        recentAdapter = RecentFilesAdapter()
+        lvRecentFiles.adapter = recentAdapter
+        // 列表为空时显示占位提示（emptyView 需与 ListView 同父视图）。
+        lvRecentFiles.emptyView = tvEmpty
+        lvRecentFiles.setOnScrollListener(object : AbsListView.OnScrollListener {
+            override fun onScrollStateChanged(view: AbsListView?, scrollState: Int) {}
+
+            override fun onScroll(
+                source: AbsListView?,
+                firstVisibleItem: Int,
+                visibleItemCount: Int,
+                totalItemCount: Int
+            ) {
+                // 滚动到接近底部时懒加载下一页：每次追加 RECENT_PAGE_SIZE 条。
+                if (firstVisibleItem + visibleItemCount >= totalItemCount - 1 && shownCount < allFiles.size) {
+                    appendNextPage()
+                }
+            }
+        })
+        lvRecentFiles.setOnItemClickListener { _, _, position, _ ->
+            recentAdapter.entryAt(position)?.let(::openRecent)
         }
     }
 
@@ -494,8 +700,8 @@ class MainActivity : AppCompatActivity() {
                         )
                     }
                     SyncService.ACTION_FILE_RECEIVED -> {
-                        // 前台正在显示时，收到文件后实时更新「最近收到的文件」。
-                        updateLastFileUi()
+                        // 前台正在显示时，收到文件后实时更新「最近收到的文件」列表。
+                        refreshRecentHistory()
                     }
                     SyncService.ACTION_EXIT -> {
                         // SyncService 因连续未连接主动退出应用。
@@ -559,12 +765,10 @@ class MainActivity : AppCompatActivity() {
         AppVisibility.uiVisible = true
         AppVisibility.clearPollingSuppression()
         registerSyncReceiver()
-        // 前台时也监听 prefs：Service 收到文件后写入 last_file_name 会立即反映到界面。
-        prefs.registerOnSharedPreferenceChangeListener(lastFilePrefListener)
+        // 前台时也监听 prefs：Service 收到文件后写入记录会立即反映到列表。
+        prefs.registerOnSharedPreferenceChangeListener(recentFilesPrefListener)
         updateConnectButtonText(prefs.getBoolean("connected", false))
-        updateLastFileUi()
-        uiRefreshHandler.removeCallbacks(uiRefreshRunnable)
-        uiRefreshHandler.postDelayed(uiRefreshRunnable, LAST_FILE_REFRESH_MS)
+        refreshRecentHistory()
         ensureNotificationPermission()
         // App 刚回到前台时直接读一次：用户可能刚在别的 App 里复制完，
         // 而那个复制回调在后台被系统拦截了。
@@ -578,8 +782,7 @@ class MainActivity : AppCompatActivity() {
         // 先标记为后台，再注销广播；Service 会从下一次轮询开始接管。
         AppVisibility.uiVisible = false
         super.onPause()
-        prefs.unregisterOnSharedPreferenceChangeListener(lastFilePrefListener)
-        uiRefreshHandler.removeCallbacks(uiRefreshRunnable)
+        prefs.unregisterOnSharedPreferenceChangeListener(recentFilesPrefListener)
         unregisterSyncReceiver()
     }
 

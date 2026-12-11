@@ -54,22 +54,30 @@
             android:text="@string/section_last_file"
             android:textStyle="bold" />
 
-        <TextView
-            android:id="@+id/tvLastFile"
+        <FrameLayout
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:maxLines="1"
-            android:ellipsize="end"
-            android:drawableStart="@android:drawable/ic_menu_save"
-            android:drawableTint="?attr/colorPrimary"
-            android:drawablePadding="8dp"
-            android:textSize="15sp"
-            android:textColor="?attr/colorPrimary"
-            android:textStyle="bold"
-            android:clickable="true"
-            android:focusable="true"
-            android:text="@string/last_file_none" />
+            android:layout_height="280dp"
+            android:layout_marginTop="6dp">
+
+            <!-- 最近收到的文件列表：内部滚动 + 下滑懒加载（每次追加 10 条） -->
+            <ListView
+                android:id="@+id/lvRecentFiles"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:divider="@android:color/transparent"
+                android:dividerHeight="6dp"
+                android:scrollbars="vertical" />
+
+            <!-- 列表为空时的占位提示（作为 ListView 的 emptyView） -->
+            <TextView
+                android:id="@+id/tvEmpty"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:text="@string/recent_files_empty"
+                android:textColor="#888888"
+                android:textSize="14sp" />
+        </FrameLayout>
 
         <TextView
             android:id="@+id/tvVersion"
