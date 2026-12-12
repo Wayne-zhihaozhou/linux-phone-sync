@@ -141,6 +141,9 @@ class SyncService : Service() {
     @Volatile private var supervisorStartAtMs = 0L
     @Volatile private var hadConnection = false
     @Volatile private var lastActiveAtMs = 0L
+    // 「本次断连」起点：0 表示当前没有正在计数的无连接时段。检测到无有效连接且此前曾连过到时记一次，
+    // 之后累加至超时；重新连上即清零重来。与前台/后台无关，唯一退出条件就是「无连接满 10 分钟」。
+    @Volatile private var noConnSinceMs = 0L
     private val socketLock = Any()
     @Volatile private var supervisorThread: Thread? = null
     private val uploadLock = Any()
@@ -371,18 +374,24 @@ class SyncService : Service() {
         lastActiveAtMs = SystemClock.elapsedRealtime()
     }
 
-    /** 当前无有效连接且自上次活跃（或启动）起超过 IDLE_TIMEOUT_MS 时返回 true。 */
+    /**
+     * 唯一退出条件：自检测到「无有效连接」起持续满 IDLE_TIMEOUT_MS（10 分钟）返回 true。
+     *
+     * 与前台/后台无关：有效连接中永远 false；连上即清零重来，所以即便断线又被快速重连上也永不超时。
+     * 「无连接」只按 conn 是否存活判断，不按「最近是否收到过数据帧」——空转但仍连着的 socket 不算无连接。
+     */
     private fun shouldExitOnIdle(): Boolean {
         val c = conn
+        // 有效连接中：清零断连计时，永不退出（无论前台后台）。
         if (c != null && c.socket.isConnected && !c.socket.isClosed) {
-            noteLive()
+            noConnSinceMs = 0L
             return false
         }
-        return idleExceeded()
-    }
-
-    private fun idleExceeded(): Boolean {
-        val ref = if (hadConnection) lastActiveAtMs else supervisorStartAtMs
+        // 无有效连接：首次检测到断连且此前曾成功连过时记录起点。
+        if (noConnSinceMs == 0L && hadConnection) {
+            noConnSinceMs = SystemClock.elapsedRealtime()
+        }
+        val ref = if (noConnSinceMs > 0L) noConnSinceMs else supervisorStartAtMs
         return SystemClock.elapsedRealtime() - ref >= IDLE_TIMEOUT_MS
     }
 
