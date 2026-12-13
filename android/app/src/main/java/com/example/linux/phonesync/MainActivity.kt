@@ -79,6 +79,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var recentAdapter: RecentFilesAdapter
     private var syncReceiver: BroadcastReceiver? = null
     private var notificationAsked = false
+    private var overlayPromptShown = false
+    private var batteryPromptShown = false
 
     /**
      * 最近文件列表跟随 [RecentFilesStore] 变化：Service 收到文件后写入 store，
@@ -317,7 +319,8 @@ class MainActivity : AppCompatActivity() {
         rvRecentFiles.visibility = if (empty) View.GONE else View.VISIBLE
         emptyRecent.visibility = if (empty) View.VISIBLE else View.GONE
         tvRecentCount.text = if (empty) "" else getString(R.string.recent_files_count, files.size)
-        btnRecentMenu.visibility = if (empty) View.INVISIBLE else View.VISIBLE
+        // 设置入口挂在「管理」里，所以即使列表为空也要保持可点。
+        btnRecentMenu.visibility = View.VISIBLE
     }
 
     /** 处理通知里「打开/安装」带来的记录 id：解析、检查存在性后打开。 */
@@ -584,9 +587,11 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    /** 顶部「管理」入口：清理旧文件 / 清空列表。 */
+    /** 顶部「管理」入口：后台剪贴板同步设置 / 清理旧文件 / 清空列表。 */
     private fun showRecentManageMenu() {
+        val mode = BackgroundClipboardReader.modeOf(this)
         val actions = arrayOf(
+            getString(R.string.clipboard_mode_title) + "：" + clipboardModeLabel(mode),
             getString(R.string.delete_old_files_btn),
             getString(R.string.recent_clear_list)
         )
@@ -594,10 +599,60 @@ class MainActivity : AppCompatActivity() {
             .setTitle(R.string.recent_manage_title)
             .setItems(actions) { _, which ->
                 when (which) {
-                    0 -> confirmDeleteOldFiles()
-                    1 -> confirmClearList()
+                    0 -> showClipboardModeDialog()
+                    1 -> confirmDeleteOldFiles()
+                    2 -> confirmClearList()
                 }
             }
+            .show()
+    }
+
+    private fun clipboardModeLabel(mode: String): String = when (mode) {
+        BackgroundClipboardReader.MODE_OFF -> getString(R.string.clipboard_mode_off_short)
+        BackgroundClipboardReader.MODE_FAST -> getString(R.string.clipboard_mode_fast_short)
+        else -> getString(R.string.clipboard_mode_smart_short)
+    }
+
+    /**
+     * 后台剪贴板同步的策略选择。
+     *
+     * 后台读剪贴板必须短暂持有焦点，这是 Android 10+ 的硬限制；差别只在于「多久抢一次」。
+     * 「智能」按复制行为调频：读到新内容就勤读，内容一直没变就逐步放慢到 4 秒一次，
+     * 而且灭屏、锁屏、放音/通话、App 在前台时完全不抢。
+     */
+    private fun showClipboardModeDialog() {
+        val modes = arrayOf(
+            BackgroundClipboardReader.MODE_SMART,
+            BackgroundClipboardReader.MODE_FAST,
+            BackgroundClipboardReader.MODE_OFF
+        )
+        val labels = arrayOf(
+            getString(R.string.clipboard_mode_smart),
+            getString(R.string.clipboard_mode_fast),
+            getString(R.string.clipboard_mode_off)
+        )
+        val current = modes.indexOf(BackgroundClipboardReader.modeOf(this)).coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle(R.string.clipboard_mode_title)
+            .setMessage(R.string.clipboard_mode_message)
+            .setSingleChoiceItems(labels, current) { dialog, which ->
+                prefs.edit()
+                    .putString(BackgroundClipboardReader.PREF_MODE, modes[which])
+                    .apply()
+                dialog.dismiss()
+                Toast.makeText(
+                    this,
+                    getString(R.string.clipboard_mode_changed, labels[which]),
+                    Toast.LENGTH_SHORT
+                ).show()
+                // 让正在运行的服务立刻按新模式重新排期。
+                requestClipboardSync()
+                if (modes[which] != BackgroundClipboardReader.MODE_OFF) {
+                    overlayPromptShown = false
+                    checkOverlayPermission()
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
 
@@ -892,17 +947,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * 启动/回到前台时检查电池优化白名单：未放行（仍受限制）时用阻塞弹窗引导用户去设置，
-     * 允许后再使用；已在后台不受限时不显示任何 UI。每次回到前台都会复查。
+     * 启动/回到前台时检查电池优化白名单：未放行（仍受限制）时提示一次，可随时取消。
+     * 以前这里用不可取消的阻塞弹窗且每次回到前台都弹，用户一旦不想加白名单就被反复打断，
+     * 现在改为每个进程只提醒一次。
      */
     private fun checkAndPromptBatteryOptimization() {
         if (isIgnoringBatteryOptimization()) return
+        if (batteryPromptShown) return
+        batteryPromptShown = true
 
         AlertDialog.Builder(this)
-            .setTitle("需要允许后台运行")
-            .setMessage("为让后台剪贴板稳定同步，请在电池优化设置中允许本 App 不受限制。")
-            .setCancelable(false)
+            .setTitle("建议允许后台运行")
+            .setMessage("为让后台剪贴板稳定同步，建议在电池优化设置中允许本 App 不受限制。不加也能用，只是后台可能被系统限流。")
+            .setCancelable(true)
             .setPositiveButton("去设置") { _, _ -> openBatteryOptimizationSettings() }
+            .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
 
@@ -942,12 +1001,18 @@ class MainActivity : AppCompatActivity() {
      */
     private fun checkOverlayPermission() {
         if (Settings.canDrawOverlays(this)) return
+        if (BackgroundClipboardReader.modeOf(this) == BackgroundClipboardReader.MODE_OFF) return
+        // 悬浮窗权限只是「后台自动同步」用的增强项，缺了也照样能用（前台同步 + 通知栏手动同步），
+        // 所以只提醒一次、随时可取消，不阻塞用户。
+        if (overlayPromptShown) return
+        overlayPromptShown = true
 
         AlertDialog.Builder(this)
-            .setTitle("需要允许悬浮窗权限")
-            .setMessage("为让后台剪贴板稳定同步，请在「在其它应用上层显示」设置中允许本 App。")
-            .setCancelable(false)
-            .setPositiveButton("去设置") { _, _ -> openOverlaySettings() }
+            .setTitle(R.string.overlay_permission_title)
+            .setMessage(R.string.overlay_permission_message)
+            .setCancelable(true)
+            .setPositiveButton(R.string.go_settings) { _, _ -> openOverlaySettings() }
+            .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
 

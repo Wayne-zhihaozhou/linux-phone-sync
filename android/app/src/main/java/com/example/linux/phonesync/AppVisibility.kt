@@ -5,10 +5,10 @@ import android.os.SystemClock
 /**
  * 进程内的前台状态。
  *
- * Android 10+ 只有当前有焦点的 App 才能读剪贴板，而且 Android 12+ 连
- * 「剪贴板变化」回调都只发给有焦点的 App。主界面在前台时直接读即可；
- * 主界面退到后台后，SyncService 需要定期用 1px 悬浮窗抢一次焦点再读。
- * 这里用一个进程内变量告诉 Service 现在要不要开始轮询。
+ * Android 10+ 只有当前有焦点的 App 才能读剪贴板，而且连「剪贴板变化」回调都只发给
+ * 有焦点的 App（AOSP `ClipboardService.sendClipChangedBroadcast` 用同一套判定过滤监听者）。
+ * 主界面在前台时直接读即可；退到后台后由 [BackgroundClipboardReader] 在合适的时机
+ * 短暂持有焦点去读。这里用一个进程内变量告诉它「现在没必要读」。
  */
 object AppVisibility {
     @Volatile
@@ -18,8 +18,8 @@ object AppVisibility {
     private var pollingSuppressedUntil: Long = 0L
 
     /**
-     * 从本 App 跳到系统文件选择器、权限设置等界面时短暂关闭轮询，
-     * 否则每隔几秒抢一次焦点会让选择器/设置页很难操作。
+     * 从本 App 跳到系统文件选择器、权限设置等界面时短暂关闭后台读取，
+     * 否则抢焦点会让选择器/设置页很难操作。
      */
     fun suppressPolling(durationMs: Long) {
         pollingSuppressedUntil = SystemClock.elapsedRealtime() + durationMs

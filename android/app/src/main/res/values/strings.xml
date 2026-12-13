@@ -52,7 +52,7 @@
     <string name="no_app_for_file">没有可打开此文件的应用</string>
 
     <!-- 最近收到文件：管理 -->
-    <string name="recent_manage_title">管理最近收到的文件</string>
+    <string name="recent_manage_title">管理与设置</string>
     <string name="recent_clear_list">清空列表（保留文件）</string>
     <string name="recent_clear_title">清空最近文件列表</string>
     <string name="recent_clear_message">只移除列表记录，不会删除手机上的文件。</string>
@@ -70,7 +70,23 @@
     <string name="install_done">安装完成</string>
     <string name="install_failed">安装未完成：%1$s</string>
 
+    <!-- 剪贴板同步 -->
+    <string name="sync_clipboard_now">同步剪贴板</string>
+    <string name="clipboard_section">剪贴板</string>
+    <string name="clipboard_mode_title">后台剪贴板同步</string>
+    <string name="clipboard_mode_message">手机复制的内容要自动发到电脑，后台读取时系统要求 App 短暂持有输入焦点。选「智能」时只在你真正复制后的一小段时间里勤读，平时会逐步放慢，尽量不打断你的操作。</string>
+    <string name="clipboard_mode_off">关闭（只在 App 前台同步）</string>
+    <string name="clipboard_mode_smart">智能（推荐）</string>
+    <string name="clipboard_mode_fast">极速（固定 1 秒，最灵敏也最容易打断操作）</string>
+    <string name="clipboard_mode_changed">后台剪贴板同步：%1$s</string>
+    <string name="clipboard_mode_off_short">关闭</string>
+    <string name="clipboard_mode_smart_short">智能</string>
+    <string name="clipboard_mode_fast_short">极速</string>
+
     <!-- 权限 / 通知 -->
+    <string name="overlay_permission_title">需要允许悬浮窗权限</string>
+    <string name="overlay_permission_message">后台自动同步手机剪贴板时，系统要求 App 能短暂显示一个不可见的窗口来取得焦点。\n\n不允许也能用：App 在前台时照常同步，另外可以随时点通知栏的「同步剪贴板」手动发送。</string>
+    <string name="go_settings">去设置</string>
     <string name="start_service_failed">启动服务失败：%1$s</string>
     <string name="channel_background">后台同步</string>
     <string name="channel_events">文件与权限提醒</string>

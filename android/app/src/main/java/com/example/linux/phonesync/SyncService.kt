@@ -2,7 +2,6 @@ package com.linux.phonesync
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -15,21 +14,15 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
-import android.graphics.PixelFormat
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Log
-import android.view.Gravity
-import android.view.View
-import android.view.ViewTreeObserver
-import android.view.WindowManager
 import android.webkit.MimeTypeMap
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -53,7 +46,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 前台服务：维持与主机的长连接，负责
  *
  *   - 主机剪贴板 -> 本机剪贴板（后台直接写）；
- *   - 本机剪贴板 -> 主机（Android 10+ 后台读受限，用 1px 悬浮窗短暂取得焦点来读）；
+ *   - 本机剪贴板 -> 主机（Android 10+ 后台读受限，见 BackgroundClipboardReader）；
  *   - 手机文件 -> 主机（流式上传）；
  *   - 主机文件 -> 手机（保存到 Download/linux-phone-sync，Android 10+ 用 MediaStore）。
  */
@@ -75,15 +68,11 @@ class SyncService : Service() {
         private const val PROTOCOL_VERSION = 2
 
         /**
-         * App 退到后台后，系统既不给剪贴板回调也不允许读。这里定时用 1px 悬浮窗
-         * 抢一次焦点再读，是 Android 10+ 免 root 的唯一通用方案。
+         * App 退到后台后系统既不给剪贴板回调也不允许读（见 AOSP
+         * ClipboardService.clipboardAccessAllowed），后台同步的「读一眼」只能靠短暂持有焦点。
+         * 这套逻辑现在全部收在 [BackgroundClipboardReader] 里：按复制行为调频、只在
+         * 灭屏/放音/前台之外的时刻读、窗口永不吃触摸，单次占用不超过 240ms。
          */
-        /** 后台剪贴板轮询间隔（毫秒）：固定 1 秒。 */
-        const val BG_POLL_FIXED_MS = 1_000L
-        private const val OVERLAY_FOCUS_SETTLE_MS = 30L
-        private const val OVERLAY_READ_RETRY_MS = 50L
-        private const val OVERLAY_READ_TRIES = 10
-        private const val OVERLAY_TIMEOUT_MS = 1_000L
         private const val HOST_WRITE_GRACE_MS = 1_200L
 
         private const val CHANNEL_FG = "lp_sync_foreground"
@@ -150,17 +139,12 @@ class SyncService : Service() {
 
     @Volatile private var foregroundStarted = false
 
-    // 剪贴板状态
-    private var overlayView: View? = null
-    private var overlayParams: WindowManager.LayoutParams? = null
-    private var overlayBusy = false
-    private var overlayOnFocus: (() -> Unit)? = null
-    private var overlayGeneration = 0
+    // 剪贴板状态（后台抢焦点读取全部交给 BackgroundClipboardReader）
+    private lateinit var bgClipboardReader: BackgroundClipboardReader
     @Volatile private var lastAppliedHostHash: String? = null
     @Volatile private var lastSentLocalHash: String? = null
     @Volatile private var pendingClipboard: String? = null
     @Volatile private var lastHostWriteAt = 0L
-    private var bgPollScheduled = false
     private var fileNotifSeq = NOTIF_FILE_ID_BASE
 
     // 主机 -> 手机 的接收文件状态
@@ -184,6 +168,13 @@ class SyncService : Service() {
         } catch (e: Exception) {
             Log.w(TAG, "注册剪贴板监听失败: ${e.message}")
         }
+        bgClipboardReader = BackgroundClipboardReader(
+            applicationContext,
+            readClipboard = { readClipboardText() },
+            gate = { canReadClipboardInBackground() },
+            baseIntervalMs = { BackgroundClipboardReader.intervalOf(this) },
+            onText = { handleLocalClipboardText(it) }
+        )
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -215,7 +206,11 @@ class SyncService : Service() {
                 if (prefs.getBoolean("want_connected", false)) {
                     ensureForeground()
                     if (!running) startSupervisor()
-                    mainHandler.post { syncClipboardNow() }
+                    mainHandler.post {
+                        // 有焦点（App 在前台）直接读；否则让读取器立刻抢一次极短暂的焦点。
+                        syncClipboardNow()
+                        if (!AppVisibility.uiVisible) bgClipboardReader.poke()
+                    }
                 }
             }
             else -> {
@@ -244,8 +239,8 @@ class SyncService : Service() {
             }
         } catch (_: Exception) {
         }
+        if (::bgClipboardReader.isInitialized) bgClipboardReader.release()
         mainHandler.removeCallbacksAndMessages(null)
-        removeOverlay()
         try {
             stopForeground(Service.STOP_FOREGROUND_REMOVE)
         } catch (_: Exception) {
@@ -296,7 +291,6 @@ class SyncService : Service() {
     private fun shutdownEverything() {
         running = false
         stopBackgroundClipboardPolling()
-        removeOverlay()
         synchronized(socketLock) {
             val c = conn
             conn = null
@@ -402,7 +396,6 @@ class SyncService : Service() {
         supervisorThread?.interrupt()
         supervisorThread = null
         stopBackgroundClipboardPolling()
-        removeOverlay()
         synchronized(socketLock) {
             val c = conn
             conn = null
@@ -510,80 +503,31 @@ class SyncService : Service() {
         return raw to DEFAULT_PORT
     }
 
-    // ------------------------------------------------------------------ 后台剪贴板轮询
+    // ------------------------------------------------------------------ 后台剪贴板读取
     //
-    // Android 12+ 的 ClipboardService 在发送「剪贴板变化」回调前会检查调用方是否
-    // 有焦点，后台 App 根本收不到 OnPrimaryClipChangedListener。所以不能只靠监听：
-    // App 退到后台后改为定时轮询，每次短暂加一个可获焦的 1px 悬浮窗，读到内容后
-    // 立刻移除。前台时仍然由监听器即时触发，不需要轮询。
-
-    private val bgPollRunnable = Runnable { backgroundClipboardPollTick() }
+    // App 在前台时由监听器 + onResume 直读，完全不需要窗口。
+    // App 退到后台后，Android 10+ 的 ClipboardService 既不给回调也不允许读
+    // （见 AOSP ClipboardService.clipboardAccessAllowed），唯一办法是在读的那一瞬间
+    // 持有焦点——具体怎么把这一瞬间压到不可感知，全在 BackgroundClipboardReader 里。
 
     private fun startBackgroundClipboardPolling() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
-        if (bgPollScheduled) return
-        bgPollScheduled = true
-        mainHandler.postDelayed(bgPollRunnable, pollIntervalMs())
-        Log.i(TAG, "后台剪贴板轮询已启动，间隔 ${pollIntervalMs()}ms")
+        bgClipboardReader.arm()
     }
 
     private fun stopBackgroundClipboardPolling() {
-        bgPollScheduled = false
-        mainHandler.removeCallbacks(bgPollRunnable)
+        bgClipboardReader.disarm()
     }
 
-    private fun pollIntervalMs(): Long = BG_POLL_FIXED_MS
-
-    private fun scheduleNextBackgroundPoll() {
-        if (!running || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            bgPollScheduled = false
-            return
-        }
-        bgPollScheduled = true
-        mainHandler.postDelayed(bgPollRunnable, pollIntervalMs())
-    }
-
-    private fun backgroundClipboardPollTick() {
-        bgPollScheduled = false
-        try {
-            if (!running || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
-            // 没连上主机、App 在前台、刚从 App 跳到系统界面、屏幕关着/锁屏、
-            // 上一次悬浮窗还没结束时都跳过。
-            if (conn == null || AppVisibility.uiVisible ||
-                AppVisibility.isPollingSuppressed()
-            ) {
-                return
-            }
-            if (overlayBusy) return
-            if (!isScreenOnAndUnlocked()) return
-            // 主机刚写进来的内容不要马上当成用户复制再发回去。
-            if (SystemClock.elapsedRealtime() - lastHostWriteAt < HOST_WRITE_GRACE_MS) {
-                return
-            }
-
-            // 某些机型/场景后台仍可直接读；能读到就不用悬浮窗了。
-            val text = readClipboardText()
-            if (!text.isNullOrEmpty()) {
-                handleLocalClipboardText(text)
-            } else {
-                readClipboardViaOverlay()
-            }
-        } catch (e: Exception) {
-            // 轮询里任何异常都不能让整个 Service 崩掉（崩了 TCP 连接也会断）。
-            Log.w(TAG, "后台剪贴板轮询异常: ${e.message}")
-        } finally {
-            scheduleNextBackgroundPoll()
-        }
-    }
-
-    private fun isScreenOnAndUnlocked(): Boolean {
-        return try {
-            val pm = getSystemService(POWER_SERVICE) as PowerManager
-            val km = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
-            pm.isInteractive && !km.isKeyguardLocked
-        } catch (_: Exception) {
-            true
-        }
+    /** 后台读取的前置条件：连着主机、App 不在前台、没有被跳转抑制。 */
+    private fun canReadClipboardInBackground(): Boolean {
+        if (!running) return false
+        if (conn == null) return false
+        if (AppVisibility.uiVisible) return false
+        if (AppVisibility.isPollingSuppressed()) return false
+        // 主机刚写进来的内容不要马上当成用户复制再发回去。
+        if (SystemClock.elapsedRealtime() - lastHostWriteAt < HOST_WRITE_GRACE_MS) return false
+        return true
     }
 
     /** App 回到前台时调用：直接读一次，补上后台期间被系统吞掉的复制回调。 */
@@ -667,10 +611,8 @@ class SyncService : Service() {
             handleLocalClipboardText(text)
             return
         }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            readClipboardViaOverlay()
-        }
+        // 读不到说明此刻没有焦点（后台），交给 BackgroundClipboardReader 按需处理，
+        // 这里不再额外抢焦点，避免和它的节奏打架。
     }
 
     private fun readClipboardText(): String? {
@@ -718,164 +660,6 @@ class SyncService : Service() {
         c.outQueue.offer(
             OutFrame(clipboardJson(text).toString().toByteArray(Charsets.UTF_8))
         )
-    }
-
-    /**
-     * 悬浮窗只创建一次，之后一直以「不可获焦、不可触摸」的状态挂着。
-     *
-     * 之前每次轮询都 addView/removeView，OriginOS 会认为 App 在反复“显示在其他
-     * 应用上层”，于是每秒弹一次系统提醒。现在窗口常驻，只通过 updateViewLayout
-     * 临时切换焦点，系统的提醒最多只在创建时出现一次。
-     */
-    private fun ensureOverlayAdded(): Boolean {
-        if (overlayView != null) return true
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
-
-        val view = View(this).apply {
-            isFocusable = true
-            isFocusableInTouchMode = true
-        }
-        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        } else {
-            @Suppress("DEPRECATION")
-            WindowManager.LayoutParams.TYPE_PHONE
-        }
-        // 平时不可获焦/不可触摸，不打扰当前 App。
-        val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-        val lp = WindowManager.LayoutParams(1, 1, type, flags, PixelFormat.TRANSLUCENT).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = 0
-            y = 0
-            alpha = 0.01f
-        }
-        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        return try {
-            wm.addView(view, lp)
-            overlayView = view
-            overlayParams = lp
-            // 视图已经 attach，此时的 ViewTreeObserver 才是窗口真正使用的那一个。
-            view.viewTreeObserver.addOnWindowFocusChangeListener { hasFocus ->
-                if (hasFocus && overlayBusy) {
-                    overlayOnFocus?.invoke()
-                }
-            }
-            true
-        } catch (e: Exception) {
-            Log.w(TAG, "添加剪贴板悬浮窗失败: ${e.message}")
-            removeOverlay()
-            false
-        }
-    }
-
-    private fun setOverlayFocusable(focusable: Boolean) {
-        val view = overlayView ?: return
-        val current = overlayParams ?: return
-        val lp = WindowManager.LayoutParams(
-            current.width, current.height, current.type, current.flags, current.format
-        ).apply {
-            gravity = current.gravity
-            x = current.x
-            y = current.y
-            alpha = current.alpha
-        }
-        lp.flags = if (focusable) {
-            // 只有去掉 NOT_FOCUSABLE 后系统才会把焦点给这个 UID，剪贴板才可读。
-            lp.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv() and
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-        } else {
-            lp.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-        }
-        try {
-            (getSystemService(WINDOW_SERVICE) as WindowManager).updateViewLayout(view, lp)
-            overlayParams = lp
-            if (focusable) view.requestFocus()
-        } catch (e: Exception) {
-            Log.w(TAG, "更新剪贴板悬浮窗失败: ${e.message}")
-            removeOverlay()
-        }
-    }
-
-    private fun removeOverlay() {
-        overlayBusy = false
-        overlayOnFocus = null
-        overlayGeneration++
-        val view = overlayView ?: return
-        overlayView = null
-        overlayParams = null
-        try {
-            (getSystemService(WINDOW_SERVICE) as WindowManager).removeViewImmediate(view)
-        } catch (_: Exception) {
-        }
-    }
-
-    /**
-     * Android 10+ 后台读剪贴板的 workaround：把常驻的 1x1 悬浮窗临时变成可获焦，
-     * 等系统把焦点切过来后读剪贴板，读完立刻恢复成不可获焦。
-     */
-    private fun readClipboardViaOverlay() {
-        if (overlayBusy) return
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
-        if (!ensureOverlayAdded()) return
-
-        overlayBusy = true
-        val generation = ++overlayGeneration
-        var finished = false
-        var readAttempts = 0
-
-        fun finish(text: String?) {
-            if (finished) return
-            finished = true
-            overlayBusy = false
-            overlayOnFocus = null
-            setOverlayFocusable(false)
-            if (!text.isNullOrEmpty()) {
-                handleLocalClipboardText(text)
-            } else {
-                Log.w(TAG, "悬浮窗已获得焦点但剪贴板仍不可读（可能被系统/厂商限制）")
-            }
-        }
-
-        // 拿到焦点后，系统侧的 uid 焦点状态可能还有几十毫秒延迟，所以重试几次。
-        fun attemptRead() {
-            if (finished || generation != overlayGeneration) return
-            val text = readClipboardText()
-            if (!text.isNullOrEmpty()) {
-                finish(text)
-                return
-            }
-            readAttempts++
-            if (readAttempts < OVERLAY_READ_TRIES && generation == overlayGeneration) {
-                mainHandler.postDelayed({ attemptRead() }, OVERLAY_READ_RETRY_MS)
-            }
-        }
-
-        overlayOnFocus = {
-            if (!finished && generation == overlayGeneration) {
-                readAttempts = 0
-                mainHandler.postDelayed({ attemptRead() }, OVERLAY_FOCUS_SETTLE_MS)
-            }
-        }
-
-        setOverlayFocusable(true)
-        // App 本来就在前台时直接就能读，不必等焦点回调。
-        mainHandler.postDelayed({ attemptRead() }, OVERLAY_FOCUS_SETTLE_MS)
-
-        // 厂商限制导致始终拿不到焦点时，最多占用 1 秒就恢复，下次轮询再试。
-        mainHandler.postDelayed({
-            if (!finished && generation == overlayGeneration) {
-                finished = true
-                overlayBusy = false
-                overlayOnFocus = null
-                setOverlayFocusable(false)
-                Log.w(TAG, "悬浮窗未能获得焦点，本次后台剪贴板读取失败")
-            }
-        }, OVERLAY_TIMEOUT_MS)
     }
 
     // ------------------------------------------------------------------ 手机 -> 主机 文件
@@ -1205,7 +989,7 @@ class SyncService : Service() {
     }
 
     private fun buildForegroundNotification(text: String): Notification {
-        return NotificationCompat.Builder(this, CHANNEL_FG)
+        val builder = NotificationCompat.Builder(this, CHANNEL_FG)
             .setSmallIcon(android.R.drawable.ic_menu_save)
             .setContentTitle(getString(R.string.app_name))
             .setContentText(text)
@@ -1213,7 +997,34 @@ class SyncService : Service() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-            .build()
+        // 手动兜底：用户随时可以点一下把当前剪贴板发到主机，不依赖后台自动读取。
+        clipboardSyncPendingIntent()?.let { pi ->
+            builder.addAction(
+                NotificationCompat.Action(
+                    android.R.drawable.ic_menu_upload,
+                    getString(R.string.sync_clipboard_now),
+                    pi
+                )
+            )
+        }
+        return builder.build()
+    }
+
+    /** 通知栏「同步剪贴板」按钮：直接调服务，不弹 Activity。 */
+    private fun clipboardSyncPendingIntent(): PendingIntent? {
+        val intent = Intent(this, SyncService::class.java)
+            .setAction(ACTION_SYNC_CLIPBOARD)
+        return try {
+            PendingIntent.getService(
+                this,
+                3,
+                intent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "创建剪贴板同步 PendingIntent 失败: ${e.message}")
+            null
+        }
     }
 
     private fun updateStatus(connected: Boolean, text: String) {
