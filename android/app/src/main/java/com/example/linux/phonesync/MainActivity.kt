@@ -80,8 +80,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var recentAdapter: RecentFilesAdapter
     private var syncReceiver: BroadcastReceiver? = null
     private var notificationAsked = false
-    private var overlayPromptShown = false
-    private var batteryPromptShown = false
+    /** 权限提醒条：有必需权限未开启时显示。 */
+    private lateinit var permissionBanner: View
+    private lateinit var permissionBannerText: TextView
+    /** 关键权限（无障碍）缺省时，每个进程自动弹一次详情。 */
+    private var criticalPermissionDialogShown = false
 
     /**
      * 最近文件列表跟随 [RecentFilesStore] 变化：Service 收到文件后写入 store，
@@ -158,6 +161,9 @@ class MainActivity : AppCompatActivity() {
         etHost = findViewById(R.id.etHost)
         btnConnect = findViewById(R.id.btnConnect)
         btnSendFile = findViewById(R.id.btnSendFile)
+        permissionBanner = findViewById(R.id.permissionBanner)
+        permissionBannerText = findViewById(R.id.permissionBannerText)
+        permissionBanner.setOnClickListener { showPermissionDialog() }
         initRecentFilesList()
         etHost.setText(prefs.getString("host", ""))
 
@@ -682,8 +688,7 @@ class MainActivity : AppCompatActivity() {
                 // 让正在运行的服务立刻按新模式重新排期。
                 requestClipboardSync()
                 if (modes[which] != BackgroundClipboardReader.MODE_OFF) {
-                    overlayPromptShown = false
-                    checkOverlayPermission()
+                    refreshPermissionBanner()
                 }
             }
             .setNegativeButton(android.R.string.cancel, null)
@@ -833,19 +838,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * 启动/回到前台时检查「安装未知应用」权限：未授予时用阻塞弹窗引导用户去设置，
-     * 授予后才可用；已授予不显示任何 UI。每次回到前台都会复查。
+     * 「安装未知应用」是否已授权（打开/安装收到的文件时需要）。
+     * 这里只做判断，具体的提醒统一走 [refreshPermissionBanner]。
      */
-    private fun checkInstallPermission() {
-        if (canRequestPackageInstalls()) return
-        AlertDialog.Builder(this)
-            .setTitle("需要允许安装应用")
-            .setMessage("为能打开/安装收到的文件，请在「安装未知应用」中允许本 App。")
-            .setCancelable(false)
-            .setPositiveButton("去设置") { _, _ -> openInstallUnknownSettings() }
-            .show()
-    }
-
     private fun canRequestPackageInstalls(): Boolean {
         return Build.VERSION.SDK_INT < Build.VERSION_CODES.O || try {
             packageManager.canRequestPackageInstalls()
@@ -919,7 +914,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ------------------------------------------------------------------ 权限
-    private fun ensureNotificationPermission() {
+    private fun ensureNotificationPermission(force: Boolean = false) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         if (ContextCompat.checkSelfPermission(
                 this, Manifest.permission.POST_NOTIFICATIONS
@@ -927,7 +922,7 @@ class MainActivity : AppCompatActivity() {
         ) {
             return
         }
-        if (notificationAsked) return
+        if (notificationAsked && !force) return
         notificationAsked = true
         ActivityCompat.requestPermissions(
             this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIFICATION
@@ -968,9 +963,7 @@ class MainActivity : AppCompatActivity() {
         // App 刚回到前台时直接读一次：用户可能刚在别的 App 里复制完，
         // 而那个复制回调在后台被系统拦截了。
         requestClipboardSync()
-        checkAndPromptBatteryOptimization()
-        checkInstallPermission()
-        checkOverlayPermission()
+        refreshPermissionBanner()
     }
 
     override fun onPause() {
@@ -980,22 +973,93 @@ class MainActivity : AppCompatActivity() {
         unregisterSyncReceiver()
     }
 
-    /**
-     * 启动/回到前台时检查电池优化白名单：未放行（仍受限制）时提示一次，可随时取消。
-     * 以前这里用不可取消的阻塞弹窗且每次回到前台都弹，用户一旦不想加白名单就被反复打断，
-     * 现在改为每个进程只提醒一次。
-     */
-    private fun checkAndPromptBatteryOptimization() {
-        if (isIgnoringBatteryOptimization()) return
-        if (batteryPromptShown) return
-        batteryPromptShown = true
+    /** 一条「未开启的权限」：说明文字 + 跳转开启的动作。 */
+    private class MissingPermission(val title: String, val action: () -> Unit)
 
+    /**
+     * 汇总当前缺失的权限，每项自带跳转动作：
+     * - 无障碍「复制检测」：核心功能，关掉则「点复制即同步」失效；
+     * - 悬浮窗：后台自动同步需要；
+     * - 电池优化白名单：避免后台被限流（建议项）；
+     * - 安装未知应用：打开/安装收到的文件；
+     * - 通知：服务状态与同步按钮。
+     */
+    private fun collectMissingPermissions(): List<MissingPermission> {
+        val list = ArrayList<MissingPermission>()
+        if (!isAccessibilityServiceEnabled()) {
+            list.add(
+                MissingPermission(getString(R.string.permission_item_accessibility)) {
+                    openAccessibilitySettings()
+                }
+            )
+        }
+        if (!Settings.canDrawOverlays(this) &&
+            BackgroundClipboardReader.modeOf(this) != BackgroundClipboardReader.MODE_OFF
+        ) {
+            list.add(
+                MissingPermission(getString(R.string.permission_item_overlay)) { openOverlaySettings() }
+            )
+        }
+        if (!isIgnoringBatteryOptimization()) {
+            list.add(
+                MissingPermission(getString(R.string.permission_item_battery)) {
+                    openBatteryOptimizationSettings()
+                }
+            )
+        }
+        if (!canRequestPackageInstalls()) {
+            list.add(
+                MissingPermission(getString(R.string.permission_item_install)) {
+                    openInstallUnknownSettings()
+                }
+            )
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                this, Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            list.add(
+                MissingPermission(getString(R.string.permission_item_notification)) {
+                    ensureNotificationPermission(force = true)
+                }
+            )
+        }
+        return list
+    }
+
+    /**
+     * 刷新顶部权限提醒条：有缺失项就显示（带数量），全部开启后隐藏。
+     * 核心的无障碍服务缺失时，每个进程再自动弹一次详情，避免用户忽略横幅。
+     */
+    private fun refreshPermissionBanner() {
+        val missing = collectMissingPermissions()
+        if (missing.isEmpty()) {
+            permissionBanner.visibility = View.GONE
+            return
+        }
+        permissionBanner.visibility = View.VISIBLE
+        permissionBannerText.text = getString(R.string.permission_banner_count, missing.size)
+        if (!isAccessibilityServiceEnabled() && !criticalPermissionDialogShown) {
+            criticalPermissionDialogShown = true
+            showPermissionDialog()
+        }
+    }
+
+    /** 弹出未开启权限列表，点某一项直接跳到对应的系统设置页。 */
+    private fun showPermissionDialog() {
+        val missing = collectMissingPermissions()
+        if (missing.isEmpty()) {
+            permissionBanner.visibility = View.GONE
+            Toast.makeText(this, "权限已全部开启", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val titles = Array<CharSequence>(missing.size) { missing[it].title }
         AlertDialog.Builder(this)
-            .setTitle("建议允许后台运行")
-            .setMessage("为让后台剪贴板稳定同步，建议在电池优化设置中允许本 App 不受限制。不加也能用，只是后台可能被系统限流。")
-            .setCancelable(true)
-            .setPositiveButton("去设置") { _, _ -> openBatteryOptimizationSettings() }
-            .setNegativeButton(android.R.string.cancel, null)
+            .setTitle(R.string.permission_dialog_title)
+            .setMessage(R.string.permission_dialog_message)
+            .setItems(titles) { _, which -> missing[which].action() }
+            .setPositiveButton(R.string.permission_ok, null)
             .show()
     }
 
@@ -1027,27 +1091,6 @@ class MainActivity : AppCompatActivity() {
             // 部分机型没有按应用定位的动作，退回到全部应用的电池优化列表。
             startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
         }
-    }
-
-    /**
-     * 启动/回到前台时检查「悬浮窗」(SYSTEM_ALERT_WINDOW)权限：未授予时用阻塞弹窗引导用户去设置，
-     * 授予后才可用；已授予不显示任何 UI。每次回到前台都会复查。
-     */
-    private fun checkOverlayPermission() {
-        if (Settings.canDrawOverlays(this)) return
-        if (BackgroundClipboardReader.modeOf(this) == BackgroundClipboardReader.MODE_OFF) return
-        // 悬浮窗权限只是「后台自动同步」用的增强项，缺了也照样能用（前台同步 + 通知栏手动同步），
-        // 所以只提醒一次、随时可取消，不阻塞用户。
-        if (overlayPromptShown) return
-        overlayPromptShown = true
-
-        AlertDialog.Builder(this)
-            .setTitle(R.string.overlay_permission_title)
-            .setMessage(R.string.overlay_permission_message)
-            .setCancelable(true)
-            .setPositiveButton(R.string.go_settings) { _, _ -> openOverlaySettings() }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
     }
 
     private fun openOverlaySettings() {
