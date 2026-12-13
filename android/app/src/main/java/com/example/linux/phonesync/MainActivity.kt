@@ -87,8 +87,8 @@ class MainActivity : AppCompatActivity() {
     /** 权限提醒条：有必需权限未开启时显示。 */
     private lateinit var permissionBanner: View
     private lateinit var permissionBannerText: TextView
-    /** 关键权限（无障碍）缺省时，每个进程自动弹一次详情。 */
-    private var criticalPermissionDialogShown = false
+    /** 上次自动跳转去开启的权限名；用于防止对同一项反复跳转。 */
+    private var lastAutoJumpedTitle: String? = null
 
     /**
      * 最近文件列表跟随 [RecentFilesStore] 变化：Service 收到文件后写入 store，
@@ -635,8 +635,25 @@ class MainActivity : AppCompatActivity() {
         return enabled.split(':').any { ComponentName.unflattenFromString(it) == expected }
     }
 
-    /** 跳到系统无障碍设置，让用户手动开启/关闭「复制检测」。 */
+    /**
+     * 跳到系统无障碍设置。API 26+ 优先直达「互传 · 复制检测」这个服务的开关页
+     * （[Settings.ACTION_ACCESSIBILITY_DETAILS_SETTINGS]），用户不用在长列表里自己找；
+     * 打不开时退回无障碍总列表。
+     */
     private fun openAccessibilitySettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                val component = ComponentName(this, ClipboardWatcherService::class.java)
+                startActivity(
+                    // 直达该无障碍服务的开关页（部分 ROM 未公开常量，用字面量 action）。
+                    Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS")
+                        .putExtra(Intent.EXTRA_COMPONENT_NAME, component)
+                )
+                return
+            } catch (_: Exception) {
+                // 部分 ROM 不支持直达，落到总列表。
+            }
+        }
         try {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         } catch (e: Exception) {
@@ -968,6 +985,7 @@ class MainActivity : AppCompatActivity() {
         // 而那个复制回调在后台被系统拦截了。
         requestClipboardSync()
         refreshPermissionBanner()
+        maybeAutoJumpPermission()
     }
 
     override fun onPause() {
@@ -1045,7 +1063,6 @@ class MainActivity : AppCompatActivity() {
 
     /**
      * 刷新顶部权限提醒条：有缺失项就显示（带数量），全部开启后隐藏。
-     * 核心的无障碍服务缺失时，每个进程再自动弹一次详情，避免用户忽略横幅。
      */
     private fun refreshPermissionBanner() {
         val missing = collectMissingPermissions()
@@ -1055,10 +1072,28 @@ class MainActivity : AppCompatActivity() {
         }
         permissionBanner.visibility = View.VISIBLE
         permissionBannerText.text = getString(R.string.permission_banner_count, missing.size)
-        if (!isAccessibilityServiceEnabled() && !criticalPermissionDialogShown) {
-            criticalPermissionDialogShown = true
-            showPermissionDialog()
+    }
+
+    /**
+     * 自动跳转：回到前台时若仍有权限缺失，直接跳到第一项的设置页（不用用户自己找）。
+     * 用 [lastAutoJumpedTitle] 防止死循环——同一项没开好就不重复跳，用户开好返回后
+     * 会自动推进到下一项；全部开好后不再跳。
+     */
+    private fun maybeAutoJumpPermission() {
+        val missing = collectMissingPermissions()
+        if (missing.isEmpty()) {
+            lastAutoJumpedTitle = null
+            return
         }
+        val first = missing.first()
+        if (first.title == lastAutoJumpedTitle) return
+        lastAutoJumpedTitle = first.title
+        Toast.makeText(
+            this,
+            getString(R.string.permission_auto_jump, first.title),
+            Toast.LENGTH_LONG
+        ).show()
+        first.action()
     }
 
     /**

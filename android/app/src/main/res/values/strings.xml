@@ -105,6 +105,7 @@
     <string name="permission_dialog_title">需要开启的权限</string>
     <string name="permission_dialog_message">以下权限未开启，会影响对应功能。点任意一项前往开启，开启后返回会自动复查。</string>
     <string name="permission_ok">知道了</string>
+    <string name="permission_auto_jump">正在打开「%1$s」的设置页，开启后返回即可</string>
     <string name="permission_all_granted">权限已全部开启</string>
     <string name="permission_item_numbered">%1$d. %2$s</string>
     <string name="permission_item_accessibility">复制检测（无障碍服务）</string>
