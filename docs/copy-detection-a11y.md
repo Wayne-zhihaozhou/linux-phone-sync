@@ -121,7 +121,9 @@ click pkg=com.larus.nova nodeDesc=[复制] nodeId=com.larus.nova:id/msg_action_c
 
 ## 7. 已知限制与注意事项
 
-- **重装 App 后 vivo 可能自动关闭无障碍服务**：需重新到 `设置 → 快捷与辅助 → 无障碍` 打开「互传 · 复制检测」。排查第一步先确认 `enabled_accessibility_services` 非空、App 进程在跑。
+- **vivo 在 App 重装 / 被强停 / 从最近任务划掉时会收回无障碍服务**（实测强停后
+  `enabled_accessibility_services` 变 `null`）。对策见第 8.4 节「只授权一次」。排查第一步先确认
+  `enabled_accessibility_services` 非空、App 进程在跑。
 - 若某 App 复制后**不弹「已复制」Toast**，且既无选区塌缩、也无可访问的复制按钮，则该场景无法感知。
 - **选区塌缩会把「取消选择」也当成复制**：靠内容去重与容忍误判兜底（发送的通常就是用户选中的文字，影响很小）。
 - 输入法占焦点时抢焦点可能读不到剪贴板：此时若已截到选中文字（B 路径），会**直接回传文字**兜底。
@@ -129,7 +131,58 @@ click pkg=com.larus.nova nodeDesc=[复制] nodeId=com.larus.nova:id/msg_action_c
 
 ---
 
-## 8. 调试
+## 8. 权限提醒与「只授权一次」
+
+### 8.1 需要的权限及缺失后果
+
+| 权限 | 作用 | 缺失后果 |
+|---|---|---|
+| 无障碍「复制检测」 | 三路触发全靠它 | 点复制完全无反应（**核心**） |
+| 悬浮窗 `SYSTEM_ALERT_WINDOW` | 1×1 抢焦点读剪贴板 | 后台读不到剪贴板 |
+| 电池优化白名单 | 避免后台被限流 | 后台同步变慢/被断 |
+| 安装未知应用 | 打开/安装收到的 APK | 收到的安装包打不开 |
+| 通知 `POST_NOTIFICATIONS` | 前台服务通知 / 同步按钮 | 看不到状态、无手动同步入口 |
+
+### 8.2 统一的权限提醒（不让用户自己找）
+
+- 主界面顶部**黄色横幅**：有缺失项就显示「有 N 项权限未开启」，全部开启后自动隐藏；
+- 点横幅弹出**明细列表**：每项一行「① 权限名 + 为什么需要 / 在哪开」，点整行跳到对应系统设置；
+- 回到前台仍有缺失时，**自动跳到第一项缺失的设置页**（不用用户自己找）；无障碍优先直达
+  「互传 · 复制检测」的开关页（`android.settings.ACCESSIBILITY_DETAILS_SETTINGS` +
+  `Intent.EXTRA_COMPONENT_NAME`，API 26+），不支持时回退无障碍总列表；
+- 防死循环：同一项没开好不重复跳；开好后自动推进到下一项。
+
+> 踩坑：标准 `AlertDialog` 的 `setMessage` 与 `setItems` **不能共存**（列表会被吞掉），
+> 所以明细改用自建视图（`LinearLayout` 逐行）。
+
+### 8.3 vivo 会收回无障碍（实测证据）
+
+对 App 执行强停后：
+
+```
+强停前: com.linux.phonesync/com.linux.phonesync.ClipboardWatcherService
+强停后: null
+```
+
+即 **App 被强停 / 从最近任务划掉，系统直接收回第三方无障碍权限**——这是 ROM 安全策略，
+App 自身无法阻止，只能「自愈」或「降低被强停的概率」。
+
+### 8.4 「只授权一次」
+
+- **路线 A（真正一劳永逸，需一次性 adb）**：一次性授予写系统设置权限：
+  ```bash
+  adb shell pm grant com.linux.phonesync android.permission.WRITE_SECURE_SETTINGS
+  ```
+  之后 App 每次启动若发现无障碍被收回，会**自动写回**
+  `enabled_accessibility_services` + `accessibility_enabled` 自愈（Toast「已自动恢复无障碍授权」）。
+  只需一次，之后可永久关闭无线调试，不影响、也不耗电。
+- **路线 B（零 adb）**：App「管理」菜单 →「自启动白名单」加入允许（直达 vivo
+  `com.vivo.permissionmanager/.activity.BgStartUpManagerActivity`，action
+  `com.iqoo.secure.BGSTARTUPMANAGER`）。减少被强停从而减少被收回，但系统强停仍会收回，做不到 100%。
+
+---
+
+## 9. 调试
 
 ```bash
 adb logcat -s ClipWatcher BgClipboard SyncService
@@ -144,14 +197,23 @@ adb shell settings get secure enabled_accessibility_services
 adb shell dumpsys accessibility | grep -iE "Bound services|eventTypes="
 ```
 
+排查「只授权一次」是否生效：
+
+```bash
+adb shell dumpsys package com.linux.phonesync | grep -i WRITE_SECURE_SETTINGS
+```
+
 ---
 
-## 9. 文件改动
+## 10. 文件改动
 
 | 文件 | 作用 |
 |---|---|
 | `ClipboardWatcherService.kt` | 无障碍服务，三路触发（Toast / 选区塌缩 / 点击匹配） |
 | `BackgroundClipboardReader.kt` | 1×1 抢焦点读取；`poke` 延迟 + 补读 |
 | `SyncService.kt` | `requestBackgroundClipboardPoke()`、`submitAccessibilityClipboardText()` |
+| `MainActivity.kt` | 权限横幅、明细对话框、自动跳转、`autoRestoreAccessibility()` 自愈、自启动跳转 |
+| `activity_main.xml` | 顶部权限提醒横幅 |
+| `AndroidManifest.xml` | 无障碍服务注册；`WRITE_SECURE_SETTINGS`（一次性授权用） |
 | `accessibility_service_config.xml` | 事件类型 + flags |
 | `DebugLog.kt` | App 内内存环形日志（便于真机排查） |

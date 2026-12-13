@@ -11,21 +11,40 @@
 
 <img src="APP_UI.jpg" style="width: 20%">
 
-## 手机 → 电脑的后台剪贴板同步（一次性启用）
+## 手机 → 电脑的后台剪贴板同步
 
-Android 10+ 不允许普通 App 在后台读剪贴板，但系统对 shell（uid 2000）身份有豁免。本项目的做法是：
-主机端脚本把 `host/bridge/ClipboardBridge.java` 编译成一个小 dex、推到手机 `/data/local/tmp`，
-再以 adb shell 身份用 `app_process` 拉起来；它每 150ms 读一次剪贴板，变化时把内容以 base64
-打到 stdout，脚本解码后写进 Linux 剪贴板。这个读取进程运行在手机的系统 shell 身份下，**不在 APK 内**。
+Android 10+ 不允许普通 App 在后台读剪贴板。本项目的做法是：用**无障碍服务**识别「用户点了复制」，
+此时再用一个 1×1 的不可见窗口短暂取得焦点，读一次剪贴板并发给电脑。
+
+识别「复制」的触发信号（命中任一即同步）：
+
+- **「已复制」Toast**（Android 12+ 每次复制的系统提示）——通用，微信 / 豆包等自绘菜单也能覆盖；
+- **选区塌缩**（长按选中文本后点「复制」，选区 `from≠to → from==to`）——覆盖输入框 / 浏览器；
+- **复制按钮点击**（文案 / 资源 id 含「复制 / copy」）——覆盖豆包等自带可访问按钮的 App。
+
+### 需要开启的权限
+
+App 会自动检测，缺失时于顶部显示提醒，并**自动跳到对应设置页**，不用自己找：
+
+| 权限 | 作用 |
+|---|---|
+| 无障碍「复制检测」 | 识别复制动作（**核心**） |
+| 悬浮窗 | 后台读取剪贴板 |
+| 电池优化白名单 | 后台稳定、不被限流 |
+| 安装未知应用 | 打开 / 安装收到的文件 |
+| 通知 | 服务状态与「同步剪贴板」按钮 |
+
+### 只授权一次（可选，推荐）
+
+vivo 等 ROM 在 App 被强停 / 划掉时会收回无障碍权限。用一次性 adb 授予「写系统设置」权限后，
+App 每次启动会自动恢复无障碍，无需反复手动开启：
 
 ```bash
-# 手机开启「USB 调试」并连上电脑（或先 adb connect <手机 ip>:<端口>）
-python3 host/enable-clipboard-bridge.py            # 前台运行，Ctrl-C 停止
-python3 host/enable-clipboard-bridge.py --detach   # 后台运行
-python3 host/enable-clipboard-bridge.py --status   # 查看状态
+adb shell pm grant com.linux.phonesync android.permission.WRITE_SECURE_SETTINGS
 ```
 
-- 不需要 root，不需要 Shizuku，不建浮窗、不抢焦点、不需要无障碍权限；
-- 手机重启后需要重新运行一次；
-- 电脑 → 手机方向始终自动，不依赖这个脚本。
+只需一次；之后可关闭无线调试。不想用 adb 时，可在 App「管理 → 自启动白名单」加入允许，减少被收回。
+
+> 详细探索过程、系统限制与验证日志见 [docs/copy-detection-a11y.md](docs/copy-detection-a11y.md)。
+
 
