@@ -106,6 +106,14 @@ class SyncService : Service() {
         fun requestBackgroundClipboardPoke() {
             instance?.requestPokeInternal()
         }
+
+        /**
+         * 由 [ClipboardWatcherService] 在识别到「选区塌缩＝点了复制」时调用：直接把无障碍截到的
+         * 选区文字发给主机。绕开后台读剪贴板的焦点限制（输入法占着焦点时尤其有用）。
+         */
+        fun submitAccessibilityClipboardText(text: String) {
+            instance?.submitAccessibilityTextInternal(text)
+        }
     }
 
     // ---- 发送队列里的一条控制帧 ----
@@ -174,6 +182,12 @@ class SyncService : Service() {
                 bgClipboardReader.poke()
             }
         }
+    }
+
+    /** 把无障碍截到的选区文字走与常规剪贴板相同的去重/发送链路。 */
+    private fun submitAccessibilityTextInternal(text: String) {
+        if (text.isEmpty()) return
+        mainHandler.post { handleLocalClipboardText(text) }
     }
 
     // ------------------------------------------------------------------ 生命周期

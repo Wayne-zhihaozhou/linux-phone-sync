@@ -84,6 +84,8 @@ class BackgroundClipboardReader(
         /** 单次抢焦点的时间上限：超过就必须还回去，下次再说。 */
         private const val FOCUS_TIMEOUT_MS = 240L
         private const val GATE_IDLE_RETRY_MS = 800L
+        /** poke 触发后延迟多久再抢焦点（让选择工具条/输入法先让出焦点）。 */
+        private const val POKE_SETTLE_MS = 250L
         /** 灭屏/放音/缺权限时的重试间隔。 */
         private const val IDLE_RETRY_MS = 3_000L
         /** 长时间没有读取请求就把窗口整个摘掉。 */
@@ -170,7 +172,9 @@ class BackgroundClipboardReader(
         nextIntervalMs = 0L
         handler.removeCallbacks(loopRunnable)
         scheduled = false
-        schedule(0L)
+        // 稍微等一小会儿再抢焦点：刚点完「复制」时，选择工具条/输入法可能还占着焦点，
+        // 立刻抢容易读空；延迟这一下能让系统先把焦点让出来、剪贴板也肯定已写入。
+        schedule(POKE_SETTLE_MS)
     }
 
     /** Service 销毁时调用：彻底释放。 */
@@ -284,6 +288,7 @@ class BackgroundClipboardReader(
         }
         busy = true
         val gen = ++generation
+        Log.i(TAG, "开始读取（抢焦点）")
         var finished = false
         var attempts = 0
         var gotFocus = false
@@ -295,6 +300,7 @@ class BackgroundClipboardReader(
             busy = false
             focusCallback = null
             setFocused(false)
+            Log.i(TAG, "读取结束 text=${text?.length ?: -1} gotFocus=$gotFocus")
             when {
                 !text.isNullOrEmpty() -> noteSuccess(text)
                 // 拿到焦点说明机制本身是通的，只是剪贴板当前为空：不算失败。
