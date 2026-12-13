@@ -610,6 +610,7 @@ class MainActivity : AppCompatActivity() {
                     else R.string.accessibility_state_off
                 )
             ),
+            getString(R.string.autostart_menu_entry),
             getString(R.string.delete_old_files_btn),
             getString(R.string.recent_clear_list)
         )
@@ -619,11 +620,37 @@ class MainActivity : AppCompatActivity() {
                 when (which) {
                     0 -> showClipboardModeDialog()
                     1 -> openAccessibilitySettings()
-                    2 -> confirmDeleteOldFiles()
-                    3 -> confirmClearList()
+                    2 -> openAutostartSettings()
+                    3 -> confirmDeleteOldFiles()
+                    4 -> confirmClearList()
                 }
             }
             .show()
+    }
+
+    /**
+     * 打开厂商「自启动」管理页（vivo 为 [BgStartUpManagerActivity]）。
+     * 加入白名单后，App 被划掉时更不容易被系统强停，从而减少无障碍被收回。
+     */
+    private fun openAutostartSettings() {
+        val candidates = listOf(
+            Intent().setComponent(
+                ComponentName(
+                    "com.vivo.permissionmanager",
+                    "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"
+                )
+            ),
+            Intent("com.iqoo.secure.BGSTARTUPMANAGER")
+        )
+        for (intent in candidates) {
+            try {
+                startActivity(intent)
+                return
+            } catch (_: Exception) {
+                // 尝试下一个。
+            }
+        }
+        Toast.makeText(this, R.string.autostart_open_failed, Toast.LENGTH_LONG).show()
     }
 
     /** 无障碍「复制检测」服务此刻是否已被用户在系统设置里开启。 */
@@ -633,6 +660,43 @@ class MainActivity : AppCompatActivity() {
             contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
         ) ?: return false
         return enabled.split(':').any { ComponentName.unflattenFromString(it) == expected }
+    }
+
+    /**
+     * 「只授权一次」的核心：若用户已一次性用 adb 授予 WRITE_SECURE_SETTINGS，
+     * 则在启动时把被系统收回的无障碍服务自动重新打开，无需用户再次手动授权。
+     * 未授予该权限时返回 false，交给后续的自动跳转引导。
+     */
+    private fun autoRestoreAccessibility(): Boolean {
+        if (isAccessibilityServiceEnabled()) return true
+        val granted = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+            ContextCompat.checkSelfPermission(
+                this, Manifest.permission.WRITE_SECURE_SETTINGS
+            ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) return false
+        return try {
+            val component = ComponentName(this, ClipboardWatcherService::class.java).flattenToString()
+            val current = Settings.Secure.getString(
+                contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            ) ?: ""
+            val services = current.split(':')
+                .filter { it.isNotBlank() }
+                .toMutableSet()
+            services.add(component)
+            Settings.Secure.putString(
+                contentResolver,
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                services.joinToString(":")
+            )
+            Settings.Secure.putInt(contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
+            val ok = isAccessibilityServiceEnabled()
+            if (ok) {
+                Toast.makeText(this, R.string.accessibility_auto_restored, Toast.LENGTH_SHORT).show()
+            }
+            ok
+        } catch (_: Exception) {
+            false
+        }
     }
 
     /**
@@ -984,6 +1048,9 @@ class MainActivity : AppCompatActivity() {
         // App 刚回到前台时直接读一次：用户可能刚在别的 App 里复制完，
         // 而那个复制回调在后台被系统拦截了。
         requestClipboardSync()
+        // 优先尝试自愈（已一次性授权 WRITE_SECURE_SETTINGS 时自动把无障碍重新打开），
+        // 其余缺失项照常走横幅 / 自动跳转。
+        autoRestoreAccessibility()
         refreshPermissionBanner()
         maybeAutoJumpPermission()
     }

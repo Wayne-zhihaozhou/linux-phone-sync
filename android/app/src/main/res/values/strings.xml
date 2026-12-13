@@ -92,6 +92,10 @@
     <string name="accessibility_state_on">已开启</string>
     <string name="accessibility_state_off">未开启</string>
     <string name="accessibility_open_settings_failed">无法打开无障碍设置：%1$s</string>
+    <string name="accessibility_auto_restored">已自动恢复无障碍授权</string>
+    <string name="autostart_menu_entry">自启动白名单（防被系统收回无障碍）</string>
+    <string name="autostart_open_failed">无法打开自启动管理，请到「i管家 → 应用管理 → 自启动」手动允许本应用</string>
+    <string name="permission_hint_authorize_once">只想授权一次？可用一次性命令给本应用写安全设置权限，之后启动会自动恢复无障碍（无需保持调试）。</string>
 
     <!-- 权限 / 通知 -->
     <string name="overlay_permission_title">需要允许悬浮窗权限</string>
