@@ -22,8 +22,10 @@ import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.graphics.Typeface
 import android.widget.Button
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -80,6 +82,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var recentAdapter: RecentFilesAdapter
     private var syncReceiver: BroadcastReceiver? = null
     private var notificationAsked = false
+    /** 当前弹出的权限明细对话框，点击某一项时先关掉它再跳转。 */
+    private var permissionDialog: AlertDialog? = null
     /** 权限提醒条：有必需权限未开启时显示。 */
     private lateinit var permissionBanner: View
     private lateinit var permissionBannerText: TextView
@@ -973,11 +977,15 @@ class MainActivity : AppCompatActivity() {
         unregisterSyncReceiver()
     }
 
-    /** 一条「未开启的权限」：说明文字 + 跳转开启的动作。 */
-    private class MissingPermission(val title: String, val action: () -> Unit)
+    /** 一条「未开启的权限」：名称 + 为什么需要/怎么开 + 跳转动作。 */
+    private class MissingPermission(
+        val title: String,
+        val desc: String,
+        val action: () -> Unit
+    )
 
     /**
-     * 汇总当前缺失的权限，每项自带跳转动作：
+     * 汇总当前缺失的权限，每项自带「为什么需要」的说明与跳转动作：
      * - 无障碍「复制检测」：核心功能，关掉则「点复制即同步」失效；
      * - 悬浮窗：后台自动同步需要；
      * - 电池优化白名单：避免后台被限流（建议项）；
@@ -988,30 +996,36 @@ class MainActivity : AppCompatActivity() {
         val list = ArrayList<MissingPermission>()
         if (!isAccessibilityServiceEnabled()) {
             list.add(
-                MissingPermission(getString(R.string.permission_item_accessibility)) {
-                    openAccessibilitySettings()
-                }
+                MissingPermission(
+                    getString(R.string.permission_item_accessibility),
+                    getString(R.string.permission_item_accessibility_desc)
+                ) { openAccessibilitySettings() }
             )
         }
         if (!Settings.canDrawOverlays(this) &&
             BackgroundClipboardReader.modeOf(this) != BackgroundClipboardReader.MODE_OFF
         ) {
             list.add(
-                MissingPermission(getString(R.string.permission_item_overlay)) { openOverlaySettings() }
+                MissingPermission(
+                    getString(R.string.permission_item_overlay),
+                    getString(R.string.permission_item_overlay_desc)
+                ) { openOverlaySettings() }
             )
         }
         if (!isIgnoringBatteryOptimization()) {
             list.add(
-                MissingPermission(getString(R.string.permission_item_battery)) {
-                    openBatteryOptimizationSettings()
-                }
+                MissingPermission(
+                    getString(R.string.permission_item_battery),
+                    getString(R.string.permission_item_battery_desc)
+                ) { openBatteryOptimizationSettings() }
             )
         }
         if (!canRequestPackageInstalls()) {
             list.add(
-                MissingPermission(getString(R.string.permission_item_install)) {
-                    openInstallUnknownSettings()
-                }
+                MissingPermission(
+                    getString(R.string.permission_item_install),
+                    getString(R.string.permission_item_install_desc)
+                ) { openInstallUnknownSettings() }
             )
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -1020,9 +1034,10 @@ class MainActivity : AppCompatActivity() {
             ) != PackageManager.PERMISSION_GRANTED
         ) {
             list.add(
-                MissingPermission(getString(R.string.permission_item_notification)) {
-                    ensureNotificationPermission(force = true)
-                }
+                MissingPermission(
+                    getString(R.string.permission_item_notification),
+                    getString(R.string.permission_item_notification_desc)
+                ) { ensureNotificationPermission(force = true) }
             )
         }
         return list
@@ -1046,21 +1061,71 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** 弹出未开启权限列表，点某一项直接跳到对应的系统设置页。 */
+    /**
+     * 弹出未开启权限明细：每项一行，显示「① 权限名」+「为什么需要 / 在哪里开」，
+     * 点击整行直接跳到对应系统设置页；返回后 onResume 会自动复查并刷新横幅。
+     * 注意：标准 AlertDialog 的 setMessage 与 setItems 不能共存（列表会被吞掉），
+     * 这里改用自建视图承载明细。
+     */
     private fun showPermissionDialog() {
         val missing = collectMissingPermissions()
         if (missing.isEmpty()) {
             permissionBanner.visibility = View.GONE
-            Toast.makeText(this, "权限已全部开启", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, R.string.permission_all_granted, Toast.LENGTH_SHORT).show()
             return
         }
-        val titles = Array<CharSequence>(missing.size) { missing[it].title }
-        AlertDialog.Builder(this)
+        val density = resources.displayMetrics.density
+        fun dp(v: Int) = (v * density).toInt()
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(4), dp(20), dp(4))
+        }
+        root.addView(
+            TextView(this).apply {
+                text = getString(R.string.permission_dialog_message)
+                textSize = 14f
+                setTextColor(0xFF666666.toInt())
+                setPadding(0, 0, 0, dp(4))
+            }
+        )
+
+        val listLayout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        missing.forEachIndexed { index, item ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, dp(12), 0, dp(12))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    permissionDialog?.dismiss()
+                    item.action()
+                }
+            }
+            row.addView(
+                TextView(this).apply {
+                    text = getString(R.string.permission_item_numbered, index + 1, item.title)
+                    textSize = 16f
+                    setTypeface(typeface, Typeface.BOLD)
+                }
+            )
+            row.addView(
+                TextView(this).apply {
+                    text = item.desc
+                    textSize = 13f
+                    setTextColor(0xFF888888.toInt())
+                }
+            )
+            listLayout.addView(row)
+        }
+        root.addView(listLayout)
+
+        permissionDialog = AlertDialog.Builder(this)
             .setTitle(R.string.permission_dialog_title)
-            .setMessage(R.string.permission_dialog_message)
-            .setItems(titles) { _, which -> missing[which].action() }
+            .setView(root)
             .setPositiveButton(R.string.permission_ok, null)
-            .show()
+            .create()
+        permissionDialog?.show()
     }
 
     /**
