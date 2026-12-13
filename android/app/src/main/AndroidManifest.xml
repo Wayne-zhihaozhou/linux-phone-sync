@@ -18,6 +18,8 @@
         android:maxSdkVersion="28" />
     <!-- 打开收到的 APK 时交给系统安装器；Android 8+ 还需要用户在系统设置里允许本 App 安装未知应用 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- 后台用 1px 悬浮窗抢焦点读取剪贴板；Android 6+ 需在「在其它应用上层显示」中手动授权 -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <application
         android:allowBackup="true"
@@ -44,6 +46,21 @@
             android:exported="false"
             android:stopWithTask="false"
             android:foregroundServiceType="dataSync" />
+
+        <!-- 实验：无障碍检测「复制」点击，触发一次抢焦点读取。
+             不申请无障碍按钮（config 里是 flagDefault），尽量不出现侧边图标。 -->
+        <service
+            android:name=".ClipboardWatcherService"
+            android:exported="true"
+            android:label="@string/accessibility_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
 
         <!-- 可选：开机后如果之前主动连接过，自动恢复长连接 -->
         <receiver

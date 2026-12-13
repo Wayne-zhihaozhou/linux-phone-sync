@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  实验：只监听「点击」事件识别复制动作。
+  - flagReportViewIds：让节点带 viewIdResourceName（如 android:id/copy），便于识别
+    文本选择菜单里无文字的复制按钮；flagIncludeNotImportantViews：把被标为「对无障碍不重要」
+    的浮层按钮也纳入，提高系统选择菜单的命中率。
+  - 故意不申请无障碍按钮（无 flagRequestAccessibilityButton），避免屏幕侧边出现人形图标。
+  - canRetrieveWindowContent 用于读取被点击节点及其父节点的文案/描述/id。
+-->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeViewClicked"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagReportViewIds|flagIncludeNotImportantViews"
+    android:canRetrieveWindowContent="true"
+    android:description="@string/accessibility_service_description"
+    android:notificationTimeout="100"
+    android:settingsActivity="com.linux.phonesync.MainActivity" />

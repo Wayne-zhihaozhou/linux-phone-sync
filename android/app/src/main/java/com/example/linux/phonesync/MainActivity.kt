@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.app.PendingIntent
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -47,6 +48,9 @@ class MainActivity : AppCompatActivity() {
         private const val REQ_NOTIFICATION = 1002
         private const val REQ_STORAGE = 1003
 
+        /** 打开系统文件选择器时短暂暂停后台轮询，避免每 2 秒抢一次焦点。 */
+        private const val EXTERNAL_UI_POLL_SUPPRESS_MS = 60_000L
+
         /** PackageInstaller 会话安装结果的回调 action（PendingIntent -> MainActivity）。 */
         private const val ACTION_APK_INSTALL_RESULT =
             "com.linux.phonesync.ACTION_APK_INSTALL_RESULT"
@@ -76,6 +80,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var recentAdapter: RecentFilesAdapter
     private var syncReceiver: BroadcastReceiver? = null
     private var notificationAsked = false
+    private var overlayPromptShown = false
     private var batteryPromptShown = false
 
     /**
@@ -172,8 +177,6 @@ class MainActivity : AppCompatActivity() {
 
         ensureNotificationPermission()
         requestLegacyStorageIfNeeded()
-        handleClipboardSyncIntent(intent)
-
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -181,14 +184,6 @@ class MainActivity : AppCompatActivity() {
         setIntent(intent)
         handleApkInstallResult(intent)
         handleOpenFileIntent(intent)
-        handleClipboardSyncIntent(intent)
-    }
-
-    /** 通知栏「同步剪贴板」按钮：App 到前台后立刻推一次。 */
-    private fun handleClipboardSyncIntent(intent: Intent?) {
-        if (intent == null || intent.action != SyncService.ACTION_SYNC_CLIPBOARD) return
-        intent.action = null
-        requestClipboardSync()
     }
 
     // ------------------------------------------------------------------ 连接
@@ -233,10 +228,13 @@ class MainActivity : AppCompatActivity() {
                     Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
             )
         }
+        // 文件选择器是另一个界面，轮询会周期性抢焦点，先暂停。
+        AppVisibility.suppressPolling(EXTERNAL_UI_POLL_SUPPRESS_MS)
         try {
             @Suppress("DEPRECATION")
             startActivityForResult(pick, REQ_FILE)
         } catch (e: Exception) {
+            AppVisibility.clearPollingSuppression()
             Toast.makeText(this, "请选择文件: ${e.message}", Toast.LENGTH_SHORT).show()
         }
     }
@@ -592,8 +590,16 @@ class MainActivity : AppCompatActivity() {
 
     /** 顶部「管理」入口：后台剪贴板同步设置 / 清理旧文件 / 清空列表。 */
     private fun showRecentManageMenu() {
+        val mode = BackgroundClipboardReader.modeOf(this)
         val actions = arrayOf(
-            getString(R.string.clipboard_title) + "：" + clipboardStateLabel(),
+            getString(R.string.clipboard_mode_title) + "：" + clipboardModeLabel(mode),
+            getString(
+                R.string.accessibility_menu_entry,
+                getString(
+                    if (isAccessibilityServiceEnabled()) R.string.accessibility_state_on
+                    else R.string.accessibility_state_off
+                )
+            ),
             getString(R.string.delete_old_files_btn),
             getString(R.string.recent_clear_list)
         )
@@ -601,49 +607,87 @@ class MainActivity : AppCompatActivity() {
             .setTitle(R.string.recent_manage_title)
             .setItems(actions) { _, which ->
                 when (which) {
-                    0 -> showClipboardSyncDialog()
-                    1 -> confirmDeleteOldFiles()
-                    2 -> confirmClearList()
+                    0 -> showClipboardModeDialog()
+                    1 -> openAccessibilitySettings()
+                    2 -> confirmDeleteOldFiles()
+                    3 -> confirmClearList()
                 }
             }
             .show()
     }
 
-    /** 菜单里显示当前状态：后台方向（手机→电脑）由电脑端脚本负责，App 侧无法感知。 */
-    private fun clipboardStateLabel(): String = getString(R.string.clipboard_state_hint)
-
-    /**
-     * 后台剪贴板同步说明。
-     *
-     * 手机复制 → 电脑这一方向，Android 10+ 只允许有焦点的进程读剪贴板，所以由电脑端脚本
-     * 用 adb 在手机的系统 shell 身份下读取（`host/enable-clipboard-bridge.py`）。
-     * 该读取进程不建窗口、不抢焦点、不需要无障碍权限，对手机界面零影响。
-     */
-    private fun showClipboardSyncDialog() {
-        AlertDialog.Builder(this)
-            .setTitle(R.string.clipboard_title)
-            .setMessage(R.string.clipboard_message)
-            .setPositiveButton(R.string.clipboard_action_copy_command) { _, _ -> copyBridgeCommand() }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+    /** 无障碍「复制检测」服务此刻是否已被用户在系统设置里开启。 */
+    private fun isAccessibilityServiceEnabled(): Boolean {
+        val expected = ComponentName(this, ClipboardWatcherService::class.java)
+        val enabled = Settings.Secure.getString(
+            contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ) ?: return false
+        return enabled.split(':').any { ComponentName.unflattenFromString(it) == expected }
     }
 
-    /** 把启动命令放进剪贴板，方便贴到电脑终端。 */
-    private fun copyBridgeCommand() {
-        val command = "python3 host/enable-clipboard-bridge.py"
-        val clipboard = getSystemService(CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-        if (clipboard == null) {
-            Toast.makeText(this, command, Toast.LENGTH_LONG).show()
-            return
-        }
+    /** 跳到系统无障碍设置，让用户手动开启/关闭「复制检测」。 */
+    private fun openAccessibilitySettings() {
         try {
-            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("lp-sync", command))
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        } catch (e: Exception) {
             Toast.makeText(
-                this, getString(R.string.clipboard_command_copied, command), Toast.LENGTH_LONG
+                this,
+                getString(R.string.accessibility_open_settings_failed, e.message),
+                Toast.LENGTH_SHORT
             ).show()
-        } catch (_: Exception) {
-            Toast.makeText(this, command, Toast.LENGTH_LONG).show()
         }
+    }
+
+    private fun clipboardModeLabel(mode: String): String = when (mode) {
+        BackgroundClipboardReader.MODE_OFF -> getString(R.string.clipboard_mode_off_short)
+        BackgroundClipboardReader.MODE_EVENT -> getString(R.string.clipboard_mode_event_short)
+        BackgroundClipboardReader.MODE_FAST -> getString(R.string.clipboard_mode_fast_short)
+        else -> getString(R.string.clipboard_mode_smart_short)
+    }
+
+    /**
+     * 后台剪贴板同步的策略选择。
+     *
+     * 后台读剪贴板必须短暂持有焦点，这是 Android 10+ 的硬限制；差别只在于「多久抢一次」。
+     * 「智能」按复制行为调频：读到新内容就勤读，内容一直没变就逐步放慢到 4 秒一次，
+     * 而且灭屏、锁屏、放音/通话、App 在前台时完全不抢。
+     */
+    private fun showClipboardModeDialog() {
+        val modes = arrayOf(
+            BackgroundClipboardReader.MODE_EVENT,
+            BackgroundClipboardReader.MODE_SMART,
+            BackgroundClipboardReader.MODE_FAST,
+            BackgroundClipboardReader.MODE_OFF
+        )
+        val labels = arrayOf(
+            getString(R.string.clipboard_mode_event),
+            getString(R.string.clipboard_mode_smart),
+            getString(R.string.clipboard_mode_fast),
+            getString(R.string.clipboard_mode_off)
+        )
+        val current = modes.indexOf(BackgroundClipboardReader.modeOf(this)).coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle(R.string.clipboard_mode_title)
+            .setMessage(R.string.clipboard_mode_message)
+            .setSingleChoiceItems(labels, current) { dialog, which ->
+                prefs.edit()
+                    .putString(BackgroundClipboardReader.PREF_MODE, modes[which])
+                    .apply()
+                dialog.dismiss()
+                Toast.makeText(
+                    this,
+                    getString(R.string.clipboard_mode_changed, labels[which]),
+                    Toast.LENGTH_SHORT
+                ).show()
+                // 让正在运行的服务立刻按新模式重新排期。
+                requestClipboardSync()
+                if (modes[which] != BackgroundClipboardReader.MODE_OFF) {
+                    overlayPromptShown = false
+                    checkOverlayPermission()
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     private fun confirmClearList() {
@@ -917,6 +961,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         AppVisibility.uiVisible = true
+        AppVisibility.clearPollingSuppression()
         registerSyncReceiver()
         updateConnectButtonText(prefs.getBoolean("connected", false))
         ensureNotificationPermission()
@@ -925,8 +970,21 @@ class MainActivity : AppCompatActivity() {
         requestClipboardSync()
         checkAndPromptBatteryOptimization()
         checkInstallPermission()
+        checkOverlayPermission()
     }
 
+    override fun onPause() {
+        // 先标记为后台，再注销广播；Service 会从下一次轮询开始接管。
+        AppVisibility.uiVisible = false
+        super.onPause()
+        unregisterSyncReceiver()
+    }
+
+    /**
+     * 启动/回到前台时检查电池优化白名单：未放行（仍受限制）时提示一次，可随时取消。
+     * 以前这里用不可取消的阻塞弹窗且每次回到前台都弹，用户一旦不想加白名单就被反复打断，
+     * 现在改为每个进程只提醒一次。
+     */
     private fun checkAndPromptBatteryOptimization() {
         if (isIgnoringBatteryOptimization()) return
         if (batteryPromptShown) return
@@ -968,6 +1026,41 @@ class MainActivity : AppCompatActivity() {
         } catch (e: ActivityNotFoundException) {
             // 部分机型没有按应用定位的动作，退回到全部应用的电池优化列表。
             startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        }
+    }
+
+    /**
+     * 启动/回到前台时检查「悬浮窗」(SYSTEM_ALERT_WINDOW)权限：未授予时用阻塞弹窗引导用户去设置，
+     * 授予后才可用；已授予不显示任何 UI。每次回到前台都会复查。
+     */
+    private fun checkOverlayPermission() {
+        if (Settings.canDrawOverlays(this)) return
+        if (BackgroundClipboardReader.modeOf(this) == BackgroundClipboardReader.MODE_OFF) return
+        // 悬浮窗权限只是「后台自动同步」用的增强项，缺了也照样能用（前台同步 + 通知栏手动同步），
+        // 所以只提醒一次、随时可取消，不阻塞用户。
+        if (overlayPromptShown) return
+        overlayPromptShown = true
+
+        AlertDialog.Builder(this)
+            .setTitle(R.string.overlay_permission_title)
+            .setMessage(R.string.overlay_permission_message)
+            .setCancelable(true)
+            .setPositiveButton(R.string.go_settings) { _, _ -> openOverlaySettings() }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun openOverlaySettings() {
+        try {
+            startActivity(
+                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
+                    data = Uri.parse("package:$packageName")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            )
+        } catch (e: ActivityNotFoundException) {
+            // 部分机型没有按应用定位的动作，退回到全部应用的悬浮窗列表。
+            startActivity(Intent("android.settings.MANAGE_ALL_APPLICATION_OVERLAYS"))
         }
     }
 

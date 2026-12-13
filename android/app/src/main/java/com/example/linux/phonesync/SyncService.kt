@@ -46,9 +46,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 前台服务：维持与主机的长连接，负责
  *
  *   - 主机剪贴板 -> 本机剪贴板（后台直接写）；
- *   - 本机剪贴板 -> 主机（App 在前台时直接读；后台受 Android 10+ 限制读不到，
- *     由电脑端脚本 `host/enable-clipboard-bridge.py` 以 adb/shell 身份读，
- *     见 host/bridge/ClipboardBridge.java。App 自身不建窗口、不抢焦点，对界面零影响）；
+ *   - 本机剪贴板 -> 主机（Android 10+ 后台读受限，见 BackgroundClipboardReader）；
  *   - 手机文件 -> 主机（流式上传）；
  *   - 主机文件 -> 手机（保存到 Download/linux-phone-sync，Android 10+ 用 MediaStore）。
  */
@@ -69,8 +67,13 @@ class SyncService : Service() {
         private const val MAX_CLIPBOARD_CHARS = 1_000_000
         private const val PROTOCOL_VERSION = 2
 
-        /** 主机刚写进剪贴板后的静默期：这段时间内不把同一段内容再读回去。 */
-        private const val HOST_WRITE_GRACE_MS = 300L
+        /**
+         * App 退到后台后系统既不给剪贴板回调也不允许读（见 AOSP
+         * ClipboardService.clipboardAccessAllowed），后台同步的「读一眼」只能靠短暂持有焦点。
+         * 这套逻辑现在全部收在 [BackgroundClipboardReader] 里：按复制行为调频、只在
+         * 灭屏/放音/前台之外的时刻读、窗口永不吃触摸，单次占用不超过 240ms。
+         */
+        private const val HOST_WRITE_GRACE_MS = 1_200L
 
         private const val CHANNEL_FG = "lp_sync_foreground"
         private const val CHANNEL_EVENTS = "lp_sync_events"
@@ -91,6 +94,18 @@ class SyncService : Service() {
         const val EXTRA_TEXT = "text"
         const val EXTRA_CONNECTED = "connected"
         const val EXTRA_STATUS_TEXT = "status_text"
+
+        /** 当前运行的 Service 实例，供无障碍服务等进程内组件回调。 */
+        @Volatile
+        private var instance: SyncService? = null
+
+        /**
+         * 由 [ClipboardWatcherService] 在检测到「复制」点击时调用：让后台读取器立刻抢一次
+         * 极短暂的焦点去读剪贴板。App 在前台时无需触发（前台本身就有焦点、监听器会读到）。
+         */
+        fun requestBackgroundClipboardPoke() {
+            instance?.requestPokeInternal()
+        }
     }
 
     // ---- 发送队列里的一条控制帧 ----
@@ -136,6 +151,8 @@ class SyncService : Service() {
 
     @Volatile private var foregroundStarted = false
 
+    // 剪贴板状态（后台抢焦点读取全部交给 BackgroundClipboardReader）
+    private lateinit var bgClipboardReader: BackgroundClipboardReader
     @Volatile private var lastAppliedHostHash: String? = null
     @Volatile private var lastSentLocalHash: String? = null
     @Volatile private var pendingClipboard: String? = null
@@ -150,9 +167,19 @@ class SyncService : Service() {
         mainHandler.post { onLocalClipboardChanged() }
     }
 
+    /** 无障碍检测到复制点击后调用：退到后台时立刻抢一次焦点读取。 */
+    private fun requestPokeInternal() {
+        mainHandler.post {
+            if (!AppVisibility.uiVisible && ::bgClipboardReader.isInitialized) {
+                bgClipboardReader.poke()
+            }
+        }
+    }
+
     // ------------------------------------------------------------------ 生命周期
     override fun onCreate() {
         super.onCreate()
+        instance = this
         prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
         RecentFilesStore.init(this)
         notificationManager = NotificationManagerCompat.from(this)
@@ -163,6 +190,13 @@ class SyncService : Service() {
         } catch (e: Exception) {
             Log.w(TAG, "注册剪贴板监听失败: ${e.message}")
         }
+        bgClipboardReader = BackgroundClipboardReader(
+            applicationContext,
+            readClipboard = { readClipboardText() },
+            gate = { canReadClipboardInBackground() },
+            baseIntervalMs = { BackgroundClipboardReader.intervalOf(this) },
+            onText = { handleLocalClipboardText(it) }
+        )
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -195,8 +229,9 @@ class SyncService : Service() {
                     ensureForeground()
                     if (!running) startSupervisor()
                     mainHandler.post {
-                        // 只有 App 在前台（有焦点）时才读得到；后台方向由电脑端脚本负责。
+                        // 有焦点（App 在前台）直接读；否则让读取器立刻抢一次极短暂的焦点。
                         syncClipboardNow()
+                        if (!AppVisibility.uiVisible) bgClipboardReader.poke()
                     }
                 }
             }
@@ -220,12 +255,14 @@ class SyncService : Service() {
 
     override fun onDestroy() {
         shutdownEverything()
+        if (instance === this) instance = null
         try {
             if (::clipboardManager.isInitialized) {
                 clipboardManager.removePrimaryClipChangedListener(clipListener)
             }
         } catch (_: Exception) {
         }
+        if (::bgClipboardReader.isInitialized) bgClipboardReader.release()
         mainHandler.removeCallbacksAndMessages(null)
         try {
             stopForeground(Service.STOP_FOREGROUND_REMOVE)
@@ -271,10 +308,12 @@ class SyncService : Service() {
         }
         supervisorThread = t
         t.start()
+        startBackgroundClipboardPolling()
     }
 
     private fun shutdownEverything() {
         running = false
+        stopBackgroundClipboardPolling()
         synchronized(socketLock) {
             val c = conn
             conn = null
@@ -379,6 +418,7 @@ class SyncService : Service() {
         running = false
         supervisorThread?.interrupt()
         supervisorThread = null
+        stopBackgroundClipboardPolling()
         synchronized(socketLock) {
             val c = conn
             conn = null
@@ -488,11 +528,30 @@ class SyncService : Service() {
 
     // ------------------------------------------------------------------ 后台剪贴板读取
     //
-    // App 在前台：监听器 + onResume 直读，零成本。
-    // App 在后台：Android 10+ 既不给「剪贴板变化」回调也不允许读（AOSP
-    // ClipboardService.clipboardAccessAllowed），所以由运行在 shell uid 的剪贴板桥
-    // （host/bridge/ClipboardBridge.java，PC 上一条 adb 命令拉起）负责读，
-    // 再通过抽象 Unix socket 推送给这里。App 自身不建窗口、不抢焦点。
+    // App 在前台时由监听器 + onResume 直读，完全不需要窗口。
+    // App 退到后台后，Android 10+ 的 ClipboardService 既不给回调也不允许读
+    // （见 AOSP ClipboardService.clipboardAccessAllowed），唯一办法是在读的那一瞬间
+    // 持有焦点——具体怎么把这一瞬间压到不可感知，全在 BackgroundClipboardReader 里。
+
+    private fun startBackgroundClipboardPolling() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        bgClipboardReader.arm()
+    }
+
+    private fun stopBackgroundClipboardPolling() {
+        bgClipboardReader.disarm()
+    }
+
+    /** 后台读取的前置条件：连着主机、App 不在前台、没有被跳转抑制。 */
+    private fun canReadClipboardInBackground(): Boolean {
+        if (!running) return false
+        if (conn == null) return false
+        if (AppVisibility.uiVisible) return false
+        if (AppVisibility.isPollingSuppressed()) return false
+        // 主机刚写进来的内容不要马上当成用户复制再发回去。
+        if (SystemClock.elapsedRealtime() - lastHostWriteAt < HOST_WRITE_GRACE_MS) return false
+        return true
+    }
 
     /** App 回到前台时调用：直接读一次，补上后台期间被系统吞掉的复制回调。 */
     private fun syncClipboardNow() {
@@ -567,8 +626,8 @@ class SyncService : Service() {
     }
 
     private fun onLocalClipboardChanged() {
-        // 主机刚写入剪贴板时，系统会回调一次；忽略这次回声（正常情况下哈希去重也会挡住）。
-        if (SystemClock.elapsedRealtime() - lastHostWriteAt < 300) return
+        // 主机刚写入剪贴板时，系统会回调一次；忽略这次回声，避免悬浮窗闪一下
+        if (SystemClock.elapsedRealtime() - lastHostWriteAt < 800) return
 
         val text = readClipboardText()
         if (!text.isNullOrEmpty()) {
@@ -974,13 +1033,12 @@ class SyncService : Service() {
         return builder.build()
     }
 
-    /** 通知栏「同步剪贴板」按钮：打开 App（前台才有焦点可读）并立刻同步一次。 */
+    /** 通知栏「同步剪贴板」按钮：直接调服务，不弹 Activity。 */
     private fun clipboardSyncPendingIntent(): PendingIntent? {
-        val intent = Intent(this, MainActivity::class.java)
+        val intent = Intent(this, SyncService::class.java)
             .setAction(ACTION_SYNC_CLIPBOARD)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         return try {
-            PendingIntent.getActivity(
+            PendingIntent.getService(
                 this,
                 3,
                 intent,
