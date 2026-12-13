@@ -221,58 +221,108 @@ def notify_desktop(title: str, body: str, urgency: str = "normal") -> None:
 
 # ----------------------------- 会话环境探测 -------------------------------
 def _iter_x11_sockets():
+    """返回 [(display, socket 路径)]，按 socket 修改时间从新到旧。
+
+    重新登录后显示号会变（:0 -> :2），最新的那个 socket 才是当前会话。
+    """
     base = "/tmp/.X11-unix"
     try:
-        names = sorted(os.listdir(base))
+        names = os.listdir(base)
     except OSError:
-        return
+        return []
+    found = []
     for name in names:
-        if name.startswith("X") and name[1:].isdigit():
-            yield ":" + name[1:]
+        if not (name.startswith("X") and name[1:].isdigit()):
+            continue
+        path = os.path.join(base, name)
+        try:
+            mtime = os.path.getmtime(path)
+        except OSError:
+            mtime = 0.0
+        found.append((":" + name[1:], path, mtime))
+    found.sort(key=lambda item: item[2], reverse=True)
+    return [(display, path) for display, path, _ in found]
+
+
+def _x11_display_alive(display: str) -> bool:
+    """DISPLAY 指向的 X socket 是否还在。"""
+    if not display:
+        return False
+    num = display.split(":")[-1].split(".")[0]
+    return os.path.exists(os.path.join("/tmp/.X11-unix", "X" + num))
 
 
 def _iter_wayland_sockets():
     runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
     try:
-        names = sorted(os.listdir(runtime))
+        names = os.listdir(runtime)
     except OSError:
-        return
-    for name in names:
-        if name.startswith("wayland-") and not name.endswith(".lock"):
-            yield name
+        return []
+    return sorted(
+        name for name in names
+        if name.startswith("wayland-") and not name.endswith(".lock")
+    )
 
 
-def prepare_session_environment() -> None:
+def _wayland_socket_alive(name: str) -> bool:
+    if not name:
+        return False
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    return os.path.exists(os.path.join(runtime, name))
+
+
+def prepare_session_environment(force: bool = False) -> None:
     """
     以 systemd 用户服务启动时，环境里可能没有 DISPLAY/XAUTHORITY/DBUS。
     这里尽力从当前登录会话里自动发现，方便剪贴板和桌面通知工作。
-    不覆盖已经存在的值。
+
+    force=True 用于「用户重新登录/切换会话」之后：此时旧的 DISPLAY 还留在进程环境里，
+    但对应的 X socket 早就没了，必须校验后重新挑一个可用的显示。
     """
     uid = os.getuid()
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{uid}"
 
     if not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
         bus = f"/run/user/{uid}/bus"
         if os.path.exists(bus):
             os.environ["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={bus}"
 
-    if not os.environ.get("WAYLAND_DISPLAY"):
-        for name in _iter_wayland_sockets():
-            os.environ["WAYLAND_DISPLAY"] = name
-            break
+    wayland = os.environ.get("WAYLAND_DISPLAY")
+    if wayland and not _wayland_socket_alive(wayland):
+        wayland = None
+    if not wayland:
+        sockets = _iter_wayland_sockets()
+        wayland = sockets[0] if sockets else None
+    if wayland:
+        os.environ["WAYLAND_DISPLAY"] = wayland
+    elif force:
+        os.environ.pop("WAYLAND_DISPLAY", None)
 
-    if not os.environ.get("DISPLAY"):
-        for disp in _iter_x11_sockets():
-            os.environ["DISPLAY"] = disp
-            break
+    display = os.environ.get("DISPLAY")
+    if display and not _x11_display_alive(display):
+        if force:
+            log.info("DISPLAY=%s 对应的 X socket 已不存在，重新探测当前会话", display)
+        display = None
+    if not display:
+        sockets = _iter_x11_sockets()
+        display = sockets[0][0] if sockets else None
+    if display:
+        os.environ["DISPLAY"] = display
+    elif force:
+        os.environ.pop("DISPLAY", None)
 
-    if os.environ.get("DISPLAY") and not os.environ.get("XAUTHORITY"):
-        candidates = [os.path.expanduser("~/.Xauthority")]
-        candidates += sorted(glob.glob(f"/run/user/{uid}/*/Xauthority"))
-        candidates += sorted(glob.glob(f"/run/user/{uid}/*Xauthority*"))
-        for cand in candidates:
-            if os.path.isfile(cand):
-                os.environ["XAUTHORITY"] = cand
-                break
+    if os.environ.get("DISPLAY"):
+        auth = os.environ.get("XAUTHORITY")
+        if auth and not os.path.isfile(auth):
+            auth = None
+        if not auth:
+            candidates = [os.path.expanduser("~/.Xauthority")]
+            candidates += sorted(glob.glob(f"/run/user/{uid}/*/Xauthority"))
+            candidates += sorted(glob.glob(f"/run/user/{uid}/*Xauthority*"))
+            for cand in candidates:
+                if os.path.isfile(cand):
+                    os.environ["XAUTHORITY"] = cand
+                    break
 
     log.debug(
         "会话环境: DISPLAY=%r WAYLAND_DISPLAY=%r XAUTHORITY=%r DBUS=%r",
@@ -284,97 +334,197 @@ def prepare_session_environment() -> None:
 
 
 # ----------------------------- 剪贴板读写 ---------------------------------
+def _looks_like_display_error(text: str) -> bool:
+    """判断工具报错是「连不上显示服务器」而不是「剪贴板为空/无选区」。"""
+    low = (text or "").lower()
+    return any(
+        needle in low
+        for needle in (
+            "can't open display",
+            "cannot open display",
+            "unable to open display",
+            "failed to connect to display",
+            "failed to connect to a wayland server",
+            "no wayland display",
+            "could not connect to wayland",
+            "compositor does not provide",
+            "error: xdg_runtime_dir not set",
+            "no such file or directory",
+        )
+    )
+
+
 class ClipboardTools:
     """
     X11 用 xclip/xsel，Wayland 用 wl-clipboard。
     读取和写入分别探测；任一不可用时只禁用对应方向，不影响文件传输。
+
+    两个坑（都是实测踩过的）：
+      1. 工具「装了」不等于「能用」。用户重新登录后 X 显示号会从 :0 变成 :2，
+         xclip 还在 PATH 里，但一跑就报 `Error: Can't open display: :0`。
+         所以这里用真实调用来探测，并在失败时刷新会话环境后重试一次。
+      2. xclip/wl-copy 会 fork 子进程持有选区，用 stderr=PIPE 会一直等到超时，
+         因此 stderr 统一收集到临时文件里（普通文件，子进程继承也不会卡住）。
     """
 
     def __init__(self):
         self.session = None
         self.read_cmd = None
         self.write_cmd = None
-        self._detect()
+        self._last_refresh = 0.0
+        self._read_warned = False
+        self._write_warned = False
+        self._write_fail_notified = False
+        self._detect(force_env=True)
 
-    def _detect(self) -> None:
+    # -- 执行 ------------------------------------------------------------
+    def _exec(self, cmd, data=None, timeout=3.0):
+        """返回 (returncode, stdout, stderr)。data 非 None 表示写入。"""
+        with tempfile.TemporaryFile() as err:
+            try:
+                p = subprocess.run(
+                    cmd,
+                    input=data,
+                    stdout=subprocess.PIPE if data is None else subprocess.DEVNULL,
+                    stderr=err,
+                    timeout=timeout,
+                    check=False,
+                )
+            except subprocess.TimeoutExpired:
+                return -9, b"", "timeout"
+            except OSError as e:
+                return -1, b"", str(e)
+            err.seek(0)
+            return p.returncode, p.stdout or b"", err.read().decode("utf-8", "replace").strip()
+
+    def _probe_read(self, read_cmd):
+        """真实跑一次读取命令，确认它能连上显示服务器。"""
+        rc, out, err = self._exec(read_cmd, timeout=2.0)
+        if rc == 0 or out:
+            return True
+        return not _looks_like_display_error(err)
+
+    # -- 探测 ------------------------------------------------------------
+    def _pick(self, session):
+        """按会话类型给出 (read_cmd, write_cmd)，工具不存在的位置是 None。"""
+        if session == "wayland":
+            wl_paste = _which("wl-paste")
+            wl_copy = _which("wl-copy")
+            return (
+                [wl_paste, "--no-newline", "--no-wait"] if wl_paste else None,
+                [wl_copy] if wl_copy else None,
+            )
         xclip = _which("xclip")
         xsel = _which("xsel")
-        wl_paste = _which("wl-paste")
-        wl_copy = _which("wl-copy")
+        if xclip:
+            return (
+                [xclip, "-selection", "clipboard", "-o"],
+                [xclip, "-selection", "clipboard", "-in"],
+            )
+        if xsel:
+            return ([xsel, "--clipboard", "--output"], [xsel, "--clipboard", "--input"])
+        return (None, None)
+
+    def _detect(self, force_env: bool = False):
+        prepare_session_environment(force=force_env)
         has_x11 = bool(os.environ.get("DISPLAY"))
         has_wayland = bool(os.environ.get("WAYLAND_DISPLAY"))
         session_hint = (os.environ.get("XDG_SESSION_TYPE") or "").lower()
-        prefer_wayland = session_hint == "wayland" or (has_wayland and not has_x11)
+        order = ["wayland", "x11"] if (
+            session_hint == "wayland" or (has_wayland and not has_x11)
+        ) else ["x11", "wayland"]
 
-        if prefer_wayland and has_wayland:
-            self.session = "wayland"
-            if wl_paste:
-                self.read_cmd = [wl_paste, "--no-newline", "--no-wait"]
-            if wl_copy:
-                self.write_cmd = [wl_copy]
-        elif has_x11:
-            self.session = "x11"
-            if xclip:
-                self.read_cmd = [xclip, "-selection", "clipboard", "-o"]
-                self.write_cmd = [xclip, "-selection", "clipboard", "-in"]
-            elif xsel:
-                self.read_cmd = [xsel, "--clipboard", "--output"]
-                self.write_cmd = [xsel, "--clipboard", "--input"]
-        elif has_wayland:
-            self.session = "wayland"
-            if wl_paste:
-                self.read_cmd = [wl_paste, "--no-newline", "--no-wait"]
-            if wl_copy:
-                self.write_cmd = [wl_copy]
+        chosen = None
+        tried = []
+        for session in order:
+            if session == "x11" and not has_x11:
+                continue
+            if session == "wayland" and not has_wayland:
+                continue
+            read_cmd, write_cmd = self._pick(session)
+            if not read_cmd and not write_cmd:
+                tried.append((session, "工具未安装"))
+                continue
+            if read_cmd and self._probe_read(read_cmd):
+                chosen = (session, read_cmd, write_cmd)
+                break
+            if not read_cmd:
+                chosen = (session, None, write_cmd)
+                break
+            tried.append((session, "无法连接显示服务器"))
 
-        # Wayland 工具缺失时，允许回退到 XWayland 下的 xclip/xsel
-        if not self.read_cmd and not self.write_cmd and has_wayland:
-            self.session = "wayland"
-            if wl_paste:
-                self.read_cmd = [wl_paste, "--no-newline", "--no-wait"]
-            if wl_copy:
-                self.write_cmd = [wl_copy]
-        if not self.read_cmd and not self.write_cmd and has_x11:
-            self.session = "x11"
-            if xclip:
-                self.read_cmd = [xclip, "-selection", "clipboard", "-o"]
-                self.write_cmd = [xclip, "-selection", "clipboard", "-in"]
-            elif xsel:
-                self.read_cmd = [xsel, "--clipboard", "--output"]
-                self.write_cmd = [xsel, "--clipboard", "--input"]
+        if chosen:
+            self.session, self.read_cmd, self.write_cmd = chosen
+        else:
+            self.session, self.read_cmd, self.write_cmd = None, None, None
 
         if self.read_cmd:
             log.info("剪贴板读取: %s", " ".join(self.read_cmd))
         if self.write_cmd:
             log.info("剪贴板写入: %s", " ".join(self.write_cmd))
         if not self.read_cmd:
-            log.warning(
-                "未找到剪贴板读取工具；手机 -> 主机剪贴板同步不可用"
-                "（X11 安装 xclip/xsel，Wayland 安装 wl-clipboard）"
-            )
+            log.warning("手机 -> 主机剪贴板同步不可用：%s", self._diagnose(tried))
         if not self.write_cmd:
-            log.warning(
-                "未找到剪贴板写入工具；手机 -> 主机剪贴板同步不可用"
-                "（X11 安装 xclip/xsel，Wayland 安装 wl-clipboard）"
-            )
+            log.warning("主机 -> 手机剪贴板同步不可用：%s", self._diagnose(tried))
 
-    def read_text(self):
+    @staticmethod
+    def _diagnose(tried) -> str:
+        if not tried:
+            return "没有检测到图形会话（DISPLAY / WAYLAND_DISPLAY 都为空），剪贴板同步只在图形登录后可用"
+        parts = []
+        missing_tool = False
+        for session, reason in tried:
+            if reason == "工具未安装":
+                missing_tool = True
+            if session == "x11":
+                parts.append(f"X11（DISPLAY={os.environ.get('DISPLAY') or '未设置'}）{reason}")
+            else:
+                parts.append(
+                    f"Wayland（WAYLAND_DISPLAY={os.environ.get('WAYLAND_DISPLAY') or '未设置'}）{reason}"
+                )
+        message = "；".join(parts)
+        if missing_tool:
+            message += "。可安装 xclip（X11，如 `sudo apt install xclip`）或 wl-clipboard（Wayland）"
+        return message
+
+    def _refresh_session(self, reason: str) -> bool:
+        """显示环境失效时刷新一次（5 秒内只做一次，避免刷日志）。"""
+        now = time.monotonic()
+        if now - self._last_refresh < 5.0:
+            return False
+        self._last_refresh = now
+        old_display = os.environ.get("DISPLAY")
+        self._detect(force_env=True)
+        if self.read_cmd or self.write_cmd:
+            log.info(
+                "已刷新剪贴板会话环境（原因：%s；DISPLAY %s -> %s）",
+                reason,
+                old_display or "无",
+                os.environ.get("DISPLAY") or "无",
+            )
+            self._read_warned = False
+            self._write_warned = False
+            return True
+        return False
+
+    # -- 读 --------------------------------------------------------------
+    def read_text(self, _retry: bool = True):
         """读取剪贴板文本；非文本/空/失败返回 None。"""
         if not self.read_cmd:
             return None
-        try:
-            p = subprocess.run(
-                self.read_cmd,
-                capture_output=True,
-                timeout=2,
-                check=False,
-            )
-        except (subprocess.SubprocessError, OSError) as e:
-            log.debug("剪贴板读取失败: %s", e)
+        rc, raw, err = self._exec(self.read_cmd, timeout=2.0)
+        if rc != 0 and not raw:
+            if _retry and _looks_like_display_error(err) and self._refresh_session("读剪贴板失败"):
+                return self.read_text(_retry=False)
+            if not self._read_warned:
+                self._read_warned = True
+                log.warning(
+                    "读取主机剪贴板失败（%s）：%s",
+                    " ".join(self.read_cmd),
+                    err or f"返回 {rc}",
+                )
             return None
-        if p.returncode != 0 and not p.stdout:
-            return None
-        raw = p.stdout
+        self._read_warned = False
         if not raw:
             return ""
         if len(raw) > MAX_CLIPBOARD_BYTES:
@@ -389,7 +539,8 @@ class ClipboardTools:
             log.debug("剪贴板不是 UTF-8 文本（可能是图片），跳过")
             return None
 
-    def write_text(self, text: str) -> bool:
+    # -- 写 --------------------------------------------------------------
+    def write_text(self, text: str, _retry: bool = True) -> bool:
         """把文本写入系统剪贴板。"""
         if not self.write_cmd:
             return False
@@ -397,31 +548,35 @@ class ClipboardTools:
         if len(data) > MAX_CLIPBOARD_BYTES:
             log.warning("要写入剪贴板的文本过大（%d 字节），已跳过", len(data))
             return False
-        try:
-            p = subprocess.run(
-                self.write_cmd,
-                input=data,
-                stdout=subprocess.DEVNULL,
-                # 注意：不能用 PIPE。xclip/wl-copy 会 fork 一个子进程持有选区，
-                # 子进程继承 stderr 管道后，父进程退出也不会关闭写端，
-                # subprocess.run 会一直等到超时。DEVNULL 没有这个问题。
-                stderr=subprocess.DEVNULL,
-                timeout=5,
-                check=False,
-            )
-        except subprocess.TimeoutExpired:
-            # 正常情况下不会走到这里；如果工具坚持在前台持有选区，数据通常
-            # 已经写入，按成功处理，避免误报。
+
+        rc, _, err = self._exec(self.write_cmd, data=data, timeout=5.0)
+        if rc == -9:
+            # 正常情况下不会走到这里；工具坚持在前台持有选区时数据通常已写入，
+            # 按成功处理，避免误报。
             log.debug("剪贴板写入工具未在 5 秒内退出（可能在前台持有选区）")
             return True
-        except OSError as e:
-            log.warning("剪贴板写入失败: %s", e)
+        if rc != 0:
+            if _retry and _looks_like_display_error(err) and self._refresh_session("写剪贴板失败"):
+                return self.write_text(text, _retry=False)
+            if not self._write_warned:
+                self._write_warned = True
+                log.warning(
+                    "无法写入主机剪贴板（%s 返回 %d）：%s",
+                    " ".join(self.write_cmd),
+                    rc,
+                    err or "无错误输出",
+                )
             return False
-        if p.returncode != 0:
-            log.warning("剪贴板写入命令返回 %d", p.returncode)
-            return False
+        self._write_warned = False
+        self._write_fail_notified = False
         return True
 
+    def take_failure_notice(self) -> bool:
+        """一次失败爆发里只让上层弹一次桌面通知，避免每复制一次就弹一次。"""
+        if self._write_fail_notified:
+            return False
+        self._write_fail_notified = True
+        return True
 
 class ClipboardReader:
     """轮询式剪贴板读取，并记忆上次看到的摘要用于去重/回环抑制。"""
@@ -471,6 +626,11 @@ class ClipboardWriter:
     @property
     def available(self) -> bool:
         return bool(self.tools.write_cmd)
+
+    def take_failure_notice(self) -> bool:
+        """失败通知去重：返回 True 表示「这一轮失败还没弹过通知」。"""
+        fn = getattr(self.tools, "take_failure_notice", None)
+        return fn() if callable(fn) else True
 
     def write_text(self, text: str) -> bool:
         if not self.available:
@@ -1269,11 +1429,13 @@ class SyncServer:
                     self.clipboard.mark_seen(text)
                     log.info("手机剪贴板 -> 主机（%d 字符）", len(text))
                 else:
-                    log.warning("无法写入主机剪贴板（可能缺少 xclip/xsel/wl-copy）")
-        if not write_ok:
+                    # 具体原因（工具缺失 / 连不上显示服务器 / 已自动刷新会话）由
+                    # ClipboardTools 负责记录，这里不再重复输出容易误导的猜测。
+                    log.debug("写入主机剪贴板未成功，详见剪贴板工具的告警")
+        if not write_ok and self.clipboard_writer.take_failure_notice():
             self.notify(
                 "剪贴板同步失败",
-                "无法写入主机剪贴板，请安装 xclip/xsel（X11）或 wl-clipboard（Wayland）",
+                "无法写入主机剪贴板，请查看主机日志（journalctl --user -u linux-phone-sync）",
                 urgency="normal",
             )
         # 同步给其它手机（不回发给来源设备）

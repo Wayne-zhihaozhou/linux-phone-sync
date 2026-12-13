@@ -72,21 +72,13 @@
 
     <!-- 剪贴板同步 -->
     <string name="sync_clipboard_now">同步剪贴板</string>
-    <string name="clipboard_section">剪贴板</string>
-    <string name="clipboard_mode_title">后台剪贴板同步</string>
-    <string name="clipboard_mode_message">手机复制的内容要自动发到电脑，后台读取时系统要求 App 短暂持有输入焦点。选「智能」时只在你真正复制后的一小段时间里勤读，平时会逐步放慢，尽量不打断你的操作。</string>
-    <string name="clipboard_mode_off">关闭（只在 App 前台同步）</string>
-    <string name="clipboard_mode_smart">智能（推荐）</string>
-    <string name="clipboard_mode_fast">极速（固定 1 秒，最灵敏也最容易打断操作）</string>
-    <string name="clipboard_mode_changed">后台剪贴板同步：%1$s</string>
-    <string name="clipboard_mode_off_short">关闭</string>
-    <string name="clipboard_mode_smart_short">智能</string>
-    <string name="clipboard_mode_fast_short">极速</string>
+    <string name="clipboard_title">后台剪贴板同步</string>
+    <string name="clipboard_state_hint">手机→电脑：电脑端脚本</string>
+    <string name="clipboard_message">手机复制的内容，电脑 0.2 秒就能收到——这一步由电脑端脚本完成：\n\n1. 手机打开「开发者选项 → USB 调试」（或用无线调试连过 adb）；\n2. 电脑上在本项目目录执行：\n\n    python3 host/enable-clipboard-bridge.py\n\n脚本会用 adb 在手机的系统 shell 身份下读取剪贴板，不建浮窗、不抢焦点、不需要无障碍权限，对手机界面零影响，也不用 root、不用装第二个 App。\n\n· 每次手机重启后重跑一次脚本（Android 的安全限制）；\n· 电脑→手机方向不受影响，始终自动；\n· 不想用脚本时，App 在前台也能同步：复制后回到 App 即可。</string>
+    <string name="clipboard_action_copy_command">复制命令</string>
+    <string name="clipboard_command_copied">命令已复制：%1$s</string>
 
     <!-- 权限 / 通知 -->
-    <string name="overlay_permission_title">需要允许悬浮窗权限</string>
-    <string name="overlay_permission_message">后台自动同步手机剪贴板时，系统要求 App 能短暂显示一个不可见的窗口来取得焦点。\n\n不允许也能用：App 在前台时照常同步，另外可以随时点通知栏的「同步剪贴板」手动发送。</string>
-    <string name="go_settings">去设置</string>
     <string name="start_service_failed">启动服务失败：%1$s</string>
     <string name="channel_background">后台同步</string>
     <string name="channel_events">文件与权限提醒</string>
