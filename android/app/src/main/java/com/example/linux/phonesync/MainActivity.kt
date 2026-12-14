@@ -183,6 +183,8 @@ class MainActivity : AppCompatActivity() {
         // 通知「打开/安装」只在首次创建时处理；旋转屏幕重建时不要重复打开。
         if (savedInstanceState == null) {
             handleOpenFileIntent(intent)
+            // 从系统分享面板进来时：把分享内容（文件/图片/APK/文本）直接发送到电脑。
+            handleShareIntent(intent)
         }
 
         ensureNotificationPermission()
@@ -194,6 +196,8 @@ class MainActivity : AppCompatActivity() {
         setIntent(intent)
         handleApkInstallResult(intent)
         handleOpenFileIntent(intent)
+        // App 仍在前台时，从分享面板再次发来内容也在这里处理。
+        handleShareIntent(intent)
     }
 
     // ------------------------------------------------------------------ 连接
@@ -300,6 +304,112 @@ class MainActivity : AppCompatActivity() {
             )
         } catch (_: SecurityException) {
             // 不是所有 provider 都支持持久化，忽略；本次进程内仍可读
+        }
+    }
+
+    // ------------------------------------------------------------------ 从分享面板发送
+    /**
+     * 处理从其它 App 通过系统分享面板发来的内容（[Intent.ACTION_SEND] / [ACTION_SEND_MULTIPLE]）。
+     *
+     * 支持的数据源：data URI > clipData 里的 URI > EXTRA_TEXT / clip 文本；纯文本会落盘成临时文件再发。
+     * 发送逻辑与 [pickFile] 选中后的流程一致：逐条持久化读权限后交给 SyncService 上传。
+     */
+    private fun handleShareIntent(intent: Intent?) {
+        if (intent == null) return
+        val action = intent.action
+        if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return
+
+        val uris = mutableListOf<Uri>()
+        val texts = mutableListOf<String>()
+
+        when (action) {
+            Intent.ACTION_SEND -> {
+                intent.data?.let { uris.add(it) }
+                // data 为空时，尝试从 clipData 取 URI（部分 App 单文件分享也走 clip）。
+                if (uris.isEmpty()) {
+                    intent.clipData?.let { clip ->
+                        for (i in 0 until clip.itemCount) {
+                            if (uris.isNotEmpty()) break
+                            clip.getItemAt(i)?.uri?.let { uris.add(it) }
+                        }
+                    }
+                }
+                // 还没内容就说明是纯文本分享：优先 EXTRA_TEXT，再退到 clip 文本。
+                if (uris.isEmpty()) {
+                    val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+                        ?: firstNonBlankClipText(intent)
+                    if (!text.isNullOrBlank()) texts.add(text)
+                }
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                intent.clipData?.let { clip ->
+                    for (i in 0 until clip.itemCount) {
+                        clip.getItemAt(i)?.uri?.let { uris.add(it) }
+                    }
+                }
+                intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() }?.let { texts.add(it) }
+            }
+        }
+
+        // 把收集到的文本逐条落盘成临时文件，再当作 URI 发送。
+        for (t in texts) {
+            saveSharedTextToTemp(t)?.let { tmp ->
+                uris.add(FileProvider.getUriForFile(this, "$packageName.fileprovider", tmp))
+            }
+        }
+
+        if (uris.isEmpty()) {
+            Toast.makeText(this, R.string.share_no_content, Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        // 分享是另一个界面，轮询会周期性抢焦点，先暂停。
+        AppVisibility.suppressPolling(EXTERNAL_UI_POLL_SUPPRESS_MS)
+        for (uri in uris) {
+            persistReadPermission(uri, intent.flags)
+            val send = Intent(this, SyncService::class.java)
+                .setAction(SyncService.ACTION_SEND_FILE)
+                .setData(uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            try {
+                ContextCompat.startForegroundService(this, send)
+            } catch (e: Exception) {
+                Toast.makeText(
+                    this,
+                    getString(R.string.start_service_failed, e.message ?: ""),
+                    Toast.LENGTH_LONG
+                ).show()
+                break
+            }
+        }
+        Toast.makeText(
+            this,
+            getString(R.string.sending_to_computer, uris.size),
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    /** 从 clip 单条 item.text 取第一条非空文本内容。 */
+    private fun firstNonBlankClipText(intent: Intent): String? {
+        intent.clipData?.let { clip ->
+            for (i in 0 until clip.itemCount) {
+                val text = clip.getItemAt(i)?.text?.toString()
+                if (!text.isNullOrBlank()) return text
+            }
+        }
+        return null
+    }
+
+    /** 把分享来的纯文本写进缓存文件，返回该 File（写入失败返回 null）。 */
+    private fun saveSharedTextToTemp(text: String): File? {
+        val dir = File(cacheDir, "shared").apply { mkdirs() }
+        val file = File(dir, "shared_${System.currentTimeMillis()}.txt")
+        return try {
+            file.writeText(text)
+            file
+        } catch (e: Exception) {
+            Log.w(TAG, "保存分享文本失败: ${e.message}", e)
+            null
         }
     }
 
