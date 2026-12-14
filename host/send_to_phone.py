@@ -34,6 +34,10 @@ def control_socket_path() -> str:
     env = os.environ.get("LP_SYNC_CONTROL_SOCKET")
     if env:
         return os.path.abspath(os.path.expanduser(env))
+    if sys.platform == "win32":
+        # Windows 的 AF_UNIX socket 路径需短且父目录必须存在；用 %TEMP% 最稳。
+        base = os.environ.get("TEMP") or os.path.join(os.path.expanduser("~"), "AppData", "Local", "Temp")
+        return os.path.join(base, "linux-phone-sync", "control.sock")
     # 优先持久化的 XDG_DATA_HOME（~/.local/share）：/run 会被 systemd-tmpfiles 周期性清理而可能丢失。
     data = os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share")
     return os.path.join(data, "linux-phone-sync", "control.sock")

@@ -377,6 +377,43 @@ class ClipboardTools:
         self._write_fail_notified = False
         self._detect(force_env=True)
 
+    # -- Windows 后端 ----------------------------------------------------
+    def _setup_win32(self):
+        """Windows 剪贴板：用系统内置 PowerShell（Get-Clipboard / Set-Clipboard）。
+
+        不依赖任何 pip 第三方库；通过 stdin/stdout 与 _exec 复用同一套机制。
+        读走 stdout（_exec 在 data=None 时捕获），写走 stdin（data 非 None 时注入）。
+        """
+        # 先确认 powershell.exe 存在，否则只禁用剪贴板方向，不影响文件传输。
+        probe = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", "1"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5.0,
+            check=False,
+        )
+        if probe.returncode != 0:
+            self.session, self.read_cmd, self.write_cmd = "win32-powershell", None, None
+            log.warning("Windows 剪贴板同步不可用：未找到 powershell.exe（需 Win8/10/11 内置）")
+            return
+
+        # 统一按 UTF-8 编解码，避免非拉丁字符经系统代码页乱码。
+        read_script = (
+            "$enc=[Text.Encoding]::UTF8; $OutputEncoding=$enc; "
+            "try { (Get-Clipboard -Raw).ToString() } catch { '' }"
+        )
+        write_script = (
+            "$enc=[Text.Encoding]::UTF8; $OutputEncoding=$enc; "
+            "[Console]::InputEncoding=$enc; Set-Clipboard -Value ([Console]::In.ReadToEnd())"
+        )
+        self.session, self.read_cmd, self.write_cmd = (
+            "win32-powershell",
+            ["powershell", "-NoProfile", "-Command", read_script],
+            ["powershell", "-NoProfile", "-Command", write_script],
+        )
+        log.info("剪贴板读取: %s", " ".join(self.read_cmd))
+        log.info("剪贴板写入: %s", " ".join(self.write_cmd))
+
     # -- 执行 ------------------------------------------------------------
     def _exec(self, cmd, data=None, timeout=3.0):
         """返回 (returncode, stdout, stderr)。data 非 None 表示写入。"""
@@ -426,6 +463,10 @@ class ClipboardTools:
         return (None, None)
 
     def _detect(self, force_env: bool = False):
+        # Windows：用内置 PowerShell 读写剪贴板，无需第三方库、无需安装。
+        if sys.platform == "win32":
+            self._setup_win32()
+            return
         prepare_session_environment(force=force_env)
         has_x11 = bool(os.environ.get("DISPLAY"))
         has_wayland = bool(os.environ.get("WAYLAND_DISPLAY"))
@@ -1544,6 +1585,10 @@ def default_control_socket() -> str:
     env = os.environ.get("LP_SYNC_CONTROL_SOCKET")
     if env:
         return os.path.abspath(os.path.expanduser(env))
+    if sys.platform == "win32":
+        # Windows 的 AF_UNIX socket 路径需短且父目录必须存在；用 %TEMP% 最稳。
+        base = os.environ.get("TEMP") or os.path.join(os.path.expanduser("~"), "AppData", "Local", "Temp")
+        return os.path.join(base, "linux-phone-sync", "control.sock")
     # 与 send_to_phone.py 保持一致：优先持久化的 XDG_DATA_HOME（~/.local/share）。
     # /run 会被 systemd-tmpfiles 周期性清理而可能丢失 socket，导致客户端找不到控制口。
     data = os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share")
