@@ -31,8 +31,8 @@ class ClipboardWatcherService : AccessibilityService() {
         private const val TAG = "ClipWatcher"
         /** 同一次复制可能触发多次点击事件，去抖。 */
         private const val MIN_INTERVAL_MS = 400L
-        /** 复制相关的文案关键字（大小写不敏感）。 */
-        private val COPY_KEYWORDS = arrayOf("复制", "拷贝", "copy")
+        /** 复制/剪切相关的文案关键字（大小写不敏感）。 */
+        private val COPY_KEYWORDS = arrayOf("复制", "拷贝", "copy", "剪切", "cut")
         /** 向上查找父节点的最大层数（浮层工具条里文案常在父节点上）。 */
         private const val MAX_PARENT_DEPTH = 3
         /** 选中文字后，把随后这段时间内的一次点击视作「可能点了选择菜单」。 */
@@ -92,7 +92,8 @@ class ClipboardWatcherService : AccessibilityService() {
         val joined = event.text?.joinToString(" ") { it?.toString() ?: "" } ?: ""
         Log.i(TAG, "通知/吐司 pkg=${event.packageName} text=[$joined]")
         val hit = joined.contains("已复制") || joined.contains("复制成功") ||
-            joined.contains("已拷贝") || joined.contains("Copied", ignoreCase = true)
+            joined.contains("已拷贝") || joined.contains("已剪切") ||
+            joined.contains("Copied", ignoreCase = true) || joined.contains("Cut", ignoreCase = true)
         if (hit) {
             hadRealSelection = false
             selectionActiveUntil = 0L
