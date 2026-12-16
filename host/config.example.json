@@ -5,5 +5,6 @@
   "poll_interval": 0.5,
   "control_socket": "/home/zhihao/.local/share/linux-phone-sync/control.sock",
   "log_file": "",
-  "notify": true
+  "notify": true,
+  "open_after_receive": true
 }

@@ -1087,6 +1087,8 @@ class ClientConnection(threading.Thread):
             log.warning("上传完成但保存失败: %s", e)
             self.enqueue_control({"type": "upload_result", "ok": False, "error": str(e)})
             return
+        if self.server.auto_open:
+            self.server._open_file(path)
         self.enqueue_control(
             {"type": "upload_result", "ok": True, "path": path, "filename": os.path.basename(path)}
         )
@@ -1260,6 +1262,7 @@ class SyncServer:
         notify: bool = True,
         notify_fn=None,
         clipboard_tools=None,
+        auto_open: bool = True,
     ):
         self.host = host
         self.port = port
@@ -1272,6 +1275,8 @@ class SyncServer:
         self.control_socket = control_socket or default_control_socket()
         self.notify_enabled = notify
         self._notify_fn = notify_fn or notify_desktop
+        # 手机文件接收完成后是否自动用桌面默认程序打开（由配置/命令行开关控制）
+        self.auto_open = auto_open
 
         self.clients = set()
         self._clients_lock = threading.Lock()
@@ -1474,6 +1479,7 @@ class SyncServer:
                 "clipboard_write": self.clipboard_writer.available,
                 "download_dir": self.download_dir,
                 "control_socket": self.control_socket,
+                "auto_open": self.auto_open,
             }
         if cmd == "ping":
             return {"ok": True}
@@ -1539,6 +1545,116 @@ class SyncServer:
         except Exception:
             pass
 
+    # ---- 接收后自动打开 ----
+    @staticmethod
+    def _find_open_command():
+        """在 PATH 中查找桌面「打开文件」命令，返回 (可执行名, 是否需带 open 子命令)。"""
+        candidates = [
+            ("xdg-open", False),
+            ("gio", True),
+            ("kde-open5", False),
+            ("kde-open6", False),
+        ]
+        for name, needs_open in candidates:
+            if _which(name):
+                return (name, needs_open)
+        return None
+
+    @staticmethod
+    def _session_env(base_env: dict) -> dict:
+        """给「打开文件」子进程补齐会话显示/总线环境。
+
+        服务若在图形登录前启动，os.environ 里可能缺 DISPLAY/WAYLAND_DISPLAY/XAUTHORITY；
+        这里参照 prepare_session_environment() 的探测方式再补一次，避免 xdg-open 因缺少
+        这些变量而静默失败（图片打不开且看不出原因）。
+        """
+        env = dict(base_env)
+        uid = os.getuid()
+        runtime = env.get("XDG_RUNTIME_DIR") or f"/run/user/{uid}"
+
+        if not env.get("DBUS_SESSION_BUS_ADDRESS"):
+            bus = os.path.join(runtime, "bus")
+            if os.path.isfile(bus):
+                env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={bus}"
+
+        if not env.get("WAYLAND_DISPLAY") and os.path.exists(
+            os.path.join(runtime, "wayland0")
+        ):
+            env["WAYLAND_DISPLAY"] = "wayland0"
+
+        display = env.get("DISPLAY")
+        if not display:
+            for num in range(0, 3):
+                if os.path.exists(os.path.join("/tmp/.X11-unix", f"X{num}")):
+                    display = f":{num}"
+                    break
+        if display:
+            env["DISPLAY"] = display
+            if not env.get("XAUTHORITY"):
+                candidates = []
+                gdm_xauth = os.path.join(runtime, "gdm", "Xauthority")
+                if os.path.exists(gdm_xauth):
+                    candidates.append(gdm_xauth)
+                candidates += sorted(glob.glob(f"{runtime}/*/Xauthority"))
+                candidates += sorted(glob.glob(f"{runtime}/*Xauthority*"))
+                for cand in candidates:
+                    if os.path.exists(cand):
+                        env["XAUTHORITY"] = cand
+                        break
+        return env
+
+    def _open_file(self, path: str) -> None:
+        """用桌面默认程序打开文件（xdg-open 等）。只后台启动，失败不影响传输。
+
+        会捕获子进程 stderr 并记入日志：若仍打不开，可从日志看到 xdg-open 的真实报错
+        （例如「No protocol specified」这类显示环境缺失/鉴权失败的提示）。
+        """
+        found = self._find_open_command()
+        if not found:
+            log.warning("未找到文件打开命令（如 xdg-open），跳过自动打开: %s", path)
+            return
+        name, needs_open = found
+        cmd = [name, "open", path] if needs_open else [name, path]
+
+        # os.environ 已含当前会话显示变量；此处再兜底补一次，覆盖「服务在登录前启动」场景。
+        env = self._session_env(os.environ)
+
+        err_path = None
+        try:
+            fd, err_path = tempfile.mkstemp(prefix=".lp-open-", suffix=".log")
+            os.close(fd)
+            # start_new_session 让子进程脱离守护进程会话；stderr 写临时文件以便排查。
+            with open(err_path, "w", encoding="utf-8", errors="replace") as err_fh:
+                proc = subprocess.Popen(
+                    cmd,
+                    stdout=subprocess.DEVNULL,
+                    stderr=err_fh,
+                    env=env,
+                    start_new_session=True,
+                )
+            # xdg-open 通常很快返回；最多等数秒拿到退出码与报错，避免静默失败。
+            rc = proc.wait(timeout=5)
+            if rc != 0 and err_path and os.path.isfile(err_path):
+                try:
+                    with open(err_path, "r", encoding="utf-8", errors="replace") as ef:
+                        detail = ef.read().strip()
+                except OSError:
+                    detail = ""
+                log.warning(
+                    "自动打开文件返回码=%s: %s%s", rc, path,
+                    f"（{detail}）" if detail else "",
+                )
+            else:
+                log.info("已用默认程序打开文件: %s", path)
+        except (OSError, subprocess.SubprocessError) as e:
+            log.warning("自动打开文件异常: %s (%s)", path, e)
+        finally:
+            if err_path and os.path.isfile(err_path):
+                try:
+                    os.unlink(err_path)
+                except OSError:
+                    pass
+
 
 def default_control_socket() -> str:
     env = os.environ.get("LP_SYNC_CONTROL_SOCKET")
@@ -1586,6 +1702,8 @@ def main():
     ap.add_argument("--config", help="从 JSON 配置文件加载（命令行优先，其次配置，最后环境变量）")
     ap.add_argument("--log-file", default=None)
     ap.add_argument("--no-notify", action="store_true", help="禁用桌面通知")
+    ap.add_argument("--no-auto-open", action="store_true",
+                    help="手机文件接收完成后不自动打开（默认会自动打开）")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
 
@@ -1620,6 +1738,7 @@ def main():
     ) or default_control_socket()
     log_file = pick(args.log_file, "log_file", "LP_SYNC_LOG_FILE", None)
     notify_enabled = bool(cfg.get("notify", True)) and not args.no_notify
+    auto_open = bool(cfg.get("open_after_receive", True)) and not args.no_auto_open
 
     if not download_dir:
         download_dir = default_download
@@ -1637,6 +1756,7 @@ def main():
         poll_interval=poll_interval,
         control_socket=control_socket,
         notify=notify_enabled,
+        auto_open=auto_open,
     )
 
     stop = threading.Event()

@@ -67,6 +67,8 @@ sudo ufw allow 5342/tcp                     # Ubuntu/Debian
 
 > 端口可在 `~/.config/linux-phone-sync/config.json` 的 `port` 修改；改完 `systemctl --user restart linux-phone-sync`。
 
+> **接收文件后自动打开**：手机传到电脑的文件保存后会用桌面默认程序直接打开（图片看图片、PDF 读 PDF）。若想改为只保存不打开，在 `~/.config/linux-phone-sync/config.json` 里设 `"open_after_receive": false`，或前台运行时加 `--no-auto-open`；改完重启服务。无图形界面的服务器上该开关仅记录日志、不会报错。
+
 ---
 
 ## 3. 手机端：安装 App
@@ -126,7 +128,7 @@ adb shell pm grant com.linux.phonesync android.permission.WRITE_SECURE_SETTINGS
 |---|---|
 | 手机 → 电脑 剪贴板 | 在手机上复制文本（长按复制即可），电脑剪贴板自动更新 |
 | 电脑 → 手机 剪贴板 | 在电脑上复制文本，手机剪贴板自动更新 |
-| 手机 → 电脑 文件 | App 点「选择文件发送到电脑」，保存到电脑下载目录 |
+| 手机 → 电脑 文件 | App 点「选择文件发送到电脑」，保存到电脑下载目录后自动用默认程序打开（可在配置里关闭） |
 | 电脑 → 手机 文件 | 文件管理器里右键文件 / 文件夹 →「发送到手机」（文件夹自动打包 zip） |
 
 > 复制检测覆盖：普通输入框、浏览器、豆包等（有「已复制」Toast 或可访问复制按钮）；微信消息长按菜单依赖「已复制」Toast。完全没有 Toast 的自绘菜单无法感知。
