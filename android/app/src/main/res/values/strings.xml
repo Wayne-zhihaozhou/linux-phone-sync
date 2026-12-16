@@ -78,28 +78,12 @@
     <!-- 剪贴板同步 -->
     <string name="sync_clipboard_now">同步剪贴板</string>
     <string name="clipboard_section">剪贴板</string>
-    <string name="clipboard_mode_title">后台剪贴板同步</string>
-    <string name="clipboard_mode_message">手机复制的内容要自动发到电脑，后台读取时系统要求 App 短暂持有输入焦点。选「智能」时只在你真正复制后的一小段时间里勤读，平时会逐步放慢，尽量不打断你的操作。</string>
-    <string name="clipboard_mode_off">关闭（只在 App 前台同步）</string>
-    <string name="clipboard_mode_smart">智能（推荐）</string>
-    <string name="clipboard_mode_fast">极速（固定 1 秒，最灵敏也最容易打断操作）</string>
-    <string name="clipboard_mode_changed">后台剪贴板同步：%1$s</string>
-    <string name="clipboard_mode_off_short">关闭</string>
-    <string name="clipboard_mode_event">仅复制触发（推荐，配合无障碍）</string>
-    <string name="clipboard_mode_event_short">仅复制触发</string>
-    <string name="clipboard_mode_smart_short">智能</string>
-    <string name="clipboard_mode_fast_short">极速</string>
 
-    <!-- 无障碍「复制检测」（实验） -->
-    <string name="accessibility_service_label">互传 · 复制检测（实验）</string>
+    <!-- 无障碍服务：复制检测 -->
+    <string name="accessibility_service_label">互传</string>
     <string name="accessibility_service_description">检测到你点击「复制」后，立即读取一次剪贴板并同步到电脑。只监听点击事件、不持续读屏；不申请无障碍按钮。</string>
-    <string name="accessibility_menu_entry">复制检测（无障碍，实验）：%1$s</string>
-    <string name="accessibility_state_on">已开启</string>
-    <string name="accessibility_state_off">未开启</string>
     <string name="accessibility_open_settings_failed">无法打开无障碍设置：%1$s</string>
     <string name="accessibility_auto_restored">已自动恢复无障碍授权</string>
-    <string name="autostart_menu_entry">自启动白名单（防被系统收回无障碍）</string>
-    <string name="autostart_open_failed">无法打开自启动管理，请到「i管家 → 应用管理 → 自启动」手动允许本应用</string>
     <string name="permission_hint_authorize_once">只想授权一次？可用一次性命令给本应用写安全设置权限，之后启动会自动恢复无障碍（无需保持调试）。</string>
 
     <!-- 权限 / 通知 -->
@@ -118,7 +102,7 @@
     <string name="permission_all_granted">权限已全部开启</string>
     <string name="permission_item_numbered">%1$d. %2$s</string>
     <string name="permission_item_accessibility">复制检测（无障碍服务）</string>
-    <string name="permission_item_accessibility_desc">不开则「长按复制」不会同步。请到「无障碍 → 已安装的服务」里找到「互传 · 复制检测」并打开。</string>
+    <string name="permission_item_accessibility_desc">不开则「长按复制」不会同步。请到「无障碍 → 已安装的服务」里找到「互传」并打开。</string>
     <string name="permission_item_overlay">悬浮窗权限</string>
     <string name="permission_item_overlay_desc">后台自动同步需要短暂显示一个隐藏窗口。请允许「显示在其他应用上层」。</string>
     <string name="permission_item_battery">电池优化白名单</string>

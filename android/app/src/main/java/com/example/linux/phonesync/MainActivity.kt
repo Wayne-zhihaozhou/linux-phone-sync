@@ -708,19 +708,9 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    /** 顶部「管理」入口：后台剪贴板同步设置 / 清理旧文件 / 清空列表。 */
+    /** 顶部「管理」入口：清理旧文件 / 清空列表。剪贴板同步与权限在启动时自动提醒，不在此暴露。 */
     private fun showRecentManageMenu() {
-        val mode = BackgroundClipboardReader.modeOf(this)
         val actions = arrayOf(
-            getString(R.string.clipboard_mode_title) + "：" + clipboardModeLabel(mode),
-            getString(
-                R.string.accessibility_menu_entry,
-                getString(
-                    if (isAccessibilityServiceEnabled()) R.string.accessibility_state_on
-                    else R.string.accessibility_state_off
-                )
-            ),
-            getString(R.string.autostart_menu_entry),
             getString(R.string.delete_old_files_btn),
             getString(R.string.recent_clear_list)
         )
@@ -728,40 +718,13 @@ class MainActivity : AppCompatActivity() {
             .setTitle(R.string.recent_manage_title)
             .setItems(actions) { _, which ->
                 when (which) {
-                    0 -> showClipboardModeDialog()
-                    1 -> openAccessibilitySettings()
-                    2 -> openAutostartSettings()
-                    3 -> confirmDeleteOldFiles()
-                    4 -> confirmClearList()
+                    0 -> confirmDeleteOldFiles()
+                    1 -> confirmClearList()
                 }
             }
             .show()
     }
 
-    /**
-     * 打开厂商「自启动」管理页（vivo 为 [BgStartUpManagerActivity]）。
-     * 加入白名单后，App 被划掉时更不容易被系统强停，从而减少无障碍被收回。
-     */
-    private fun openAutostartSettings() {
-        val candidates = listOf(
-            Intent().setComponent(
-                ComponentName(
-                    "com.vivo.permissionmanager",
-                    "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"
-                )
-            ),
-            Intent("com.iqoo.secure.BGSTARTUPMANAGER")
-        )
-        for (intent in candidates) {
-            try {
-                startActivity(intent)
-                return
-            } catch (_: Exception) {
-                // 尝试下一个。
-            }
-        }
-        Toast.makeText(this, R.string.autostart_open_failed, Toast.LENGTH_LONG).show()
-    }
 
     /** 无障碍「复制检测」服务此刻是否已被用户在系统设置里开启。 */
     private fun isAccessibilityServiceEnabled(): Boolean {
@@ -810,7 +773,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * 跳到系统无障碍设置。API 26+ 优先直达「互传 · 复制检测」这个服务的开关页
+     * 跳到系统无障碍设置。API 26+ 优先直达「互传」这个服务的开关页
      * （[Settings.ACTION_ACCESSIBILITY_DETAILS_SETTINGS]），用户不用在长列表里自己找；
      * 打不开时退回无障碍总列表。
      */
@@ -837,57 +800,6 @@ class MainActivity : AppCompatActivity() {
                 Toast.LENGTH_SHORT
             ).show()
         }
-    }
-
-    private fun clipboardModeLabel(mode: String): String = when (mode) {
-        BackgroundClipboardReader.MODE_OFF -> getString(R.string.clipboard_mode_off_short)
-        BackgroundClipboardReader.MODE_EVENT -> getString(R.string.clipboard_mode_event_short)
-        BackgroundClipboardReader.MODE_FAST -> getString(R.string.clipboard_mode_fast_short)
-        else -> getString(R.string.clipboard_mode_smart_short)
-    }
-
-    /**
-     * 后台剪贴板同步的策略选择。
-     *
-     * 后台读剪贴板必须短暂持有焦点，这是 Android 10+ 的硬限制；差别只在于「多久抢一次」。
-     * 「智能」按复制行为调频：读到新内容就勤读，内容一直没变就逐步放慢到 4 秒一次，
-     * 而且灭屏、锁屏、放音/通话、App 在前台时完全不抢。
-     */
-    private fun showClipboardModeDialog() {
-        val modes = arrayOf(
-            BackgroundClipboardReader.MODE_EVENT,
-            BackgroundClipboardReader.MODE_SMART,
-            BackgroundClipboardReader.MODE_FAST,
-            BackgroundClipboardReader.MODE_OFF
-        )
-        val labels = arrayOf(
-            getString(R.string.clipboard_mode_event),
-            getString(R.string.clipboard_mode_smart),
-            getString(R.string.clipboard_mode_fast),
-            getString(R.string.clipboard_mode_off)
-        )
-        val current = modes.indexOf(BackgroundClipboardReader.modeOf(this)).coerceAtLeast(0)
-        AlertDialog.Builder(this)
-            .setTitle(R.string.clipboard_mode_title)
-            .setMessage(R.string.clipboard_mode_message)
-            .setSingleChoiceItems(labels, current) { dialog, which ->
-                prefs.edit()
-                    .putString(BackgroundClipboardReader.PREF_MODE, modes[which])
-                    .apply()
-                dialog.dismiss()
-                Toast.makeText(
-                    this,
-                    getString(R.string.clipboard_mode_changed, labels[which]),
-                    Toast.LENGTH_SHORT
-                ).show()
-                // 让正在运行的服务立刻按新模式重新排期。
-                requestClipboardSync()
-                if (modes[which] != BackgroundClipboardReader.MODE_OFF) {
-                    refreshPermissionBanner()
-                }
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
     }
 
     private fun confirmClearList() {
