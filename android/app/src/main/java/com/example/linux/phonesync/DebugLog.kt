@@ -19,11 +19,4 @@ object DebugLog {
         lines.addLast("${fmt.format(Date())} [$tag] $msg")
     }
 
-    @Synchronized
-    fun dump(): String = if (lines.isEmpty()) "（暂无日志）" else lines.joinToString("\n")
-
-    @Synchronized
-    fun clear() {
-        lines.clear()
-    }
 }

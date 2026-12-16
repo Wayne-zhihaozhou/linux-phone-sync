@@ -1,8 +1,6 @@
 package com.linux.phonesync
 
 import android.accessibilityservice.AccessibilityService
-import android.content.ClipboardManager
-import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -248,17 +246,6 @@ class ClipboardWatcherService : AccessibilityService() {
         return candidates.any { cs ->
             val text = cs?.toString() ?: return@any false
             COPY_KEYWORDS.any { text.contains(it, ignoreCase = true) }
-        }
-    }
-
-    /** 诊断用：无障碍服务能否在后台直接读到剪贴板（不经抢焦点）。 */
-    private fun readClipDirect(): String? {
-        return try {
-            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            val clip = cm.primaryClip ?: return null
-            clip.getItemAt(0)?.coerceToText(this)?.toString()?.takeIf { it.isNotEmpty() }
-        } catch (_: Exception) {
-            null
         }
     }
 

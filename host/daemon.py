@@ -40,7 +40,6 @@ Linux Phone Sync - 主机端守护进程
 """
 
 import argparse
-import errno
 import glob
 import hashlib
 import json
@@ -189,17 +188,6 @@ def safe_name(name, fallback="download"):
         base, ext = os.path.splitext(name)
         name = base[: 200 - len(ext)] + ext
     return name
-
-
-def unique_name(directory, name):
-    """在目录中找一个不冲突的文件名。"""
-    base, ext = os.path.splitext(name)
-    candidate = name
-    i = 1
-    while os.path.exists(os.path.join(directory, candidate)):
-        candidate = f"{base} ({i}){ext}"
-        i += 1
-    return candidate
 
 
 def notify_desktop(title: str, body: str, urgency: str = "normal") -> None:
@@ -1335,10 +1323,6 @@ class SyncServer:
             "可用" if self.clipboard.available else "不可用",
             "可用" if self.clipboard_writer.available else "不可用",
         )
-
-    def serve_forever(self):
-        self.start()
-        self._stop.wait()
 
     def shutdown(self):
         if not self._started:

@@ -21,7 +21,6 @@ import os
 import socket
 import sys
 import tempfile
-import threading
 import time
 import zipfile
 

@@ -186,10 +186,6 @@ class BackgroundClipboardReader(
         removeWindow()
     }
 
-    /** 当前是否处于「窗口已挂上」状态，便于 Service 打日志。 */
-    val hasWindow: Boolean
-        get() = view != null
-
     // ------------------------------------------------------------------ 调度
 
     private fun schedule(delayMs: Long) {
